@@ -48,6 +48,17 @@ app.include_router(catalog.router)
 app.include_router(events.router)
 
 
+@app.get("/health", tags=["Health"])
+def health_check():
+    """Endpoint de verificação de integridade da API e dos serviços em background."""
+    return {
+        "status": "healthy",
+        "version": "2.0.0",
+        "queue_started": job_queue._started,
+        "max_workers": job_queue.max_workers
+    }
+
+
 @app.get("/", response_class=HTMLResponse, tags=["UI"])
 def serve_web_ui():
     """

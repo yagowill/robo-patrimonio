@@ -6,6 +6,14 @@ import time
 from src.core.enums import JobStatus, ItemStatus
 
 
+def test_health_check(client):
+    res = client.get("/health")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "healthy"
+    assert data["queue_started"] is True
+
+
 def test_full_api_workflow_with_mock(client):
     # 1. Cadastra credenciais do Governo Digital
     cred_res = client.post("/api/credentials", json={

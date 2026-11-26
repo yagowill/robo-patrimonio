@@ -4,22 +4,25 @@ Rotas para criação, acompanhamento, detalhamento e reprocessamento de jobs de 
 
 import json
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from src.db.session import get_db
 from src.db.models import AutomationJob, JobItem, JobEvidence, UserCredential
 from src.core.enums import JobStatus, ItemStatus, TaskType
 from src.core.rp_parser import parse_rp_input
+from src.core.spreadsheet_parser import parse_spreadsheet
 from src.orchestration.queue import job_queue
 from src.orchestration.lock import session_lock_manager
 from src.api.schemas import (
     JobCreate,
+    JobBatchCreate,
     JobResponse,
     JobDetailResponse,
     JobItemResponse,
     JobEvidenceResponse,
-    JobReprocessRequest
+    JobReprocessRequest,
+    SpreadsheetParseResponse
 )
 
 router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
@@ -105,6 +108,161 @@ def create_job(data: JobCreate, db: Session = Depends(get_db)):
     # Envia o job para a fila em background
     job_queue.enqueue(job.id)
 
+    return job
+
+
+def _enqueue_batch_job(
+    db: Session,
+    gov_user: str,
+    credential: UserCredential,
+    items: list,
+    params_payload: dict,
+    defaults: dict,
+    dry_run: bool
+) -> AutomationJob:
+    """Cria um job com itens individualizados e o enfileira para execução."""
+    is_busy = session_lock_manager.is_locked(gov_user)
+    initial_step = (
+        f"Na fila (aguardando liberação da sessão de {gov_user})"
+        if is_busy
+        else "Na fila (aguardando início pelo worker)"
+    )
+
+    job = AutomationJob(
+        user_id=credential.user_id,
+        gov_username=gov_user,
+        task_type=TaskType.INCORPORAR,
+        status=JobStatus.QUEUED,
+        dry_run=dry_run,
+        total_items=len(items),
+        processed_items=0,
+        success_items=0,
+        failed_items=0,
+        current_step=initial_step,
+        params_json=json.dumps(params_payload)
+    )
+    db.add(job)
+    db.flush()
+
+    for item in items:
+        db.add(JobItem(
+            job_id=job.id,
+            item_identifier=item["rp"],
+            status=ItemStatus.PENDING,
+            description_expected=item.get("description") or defaults.get("descricao"),
+            origem=item.get("origem") or defaults.get("origem"),
+            ntermo=item.get("ntermo") or defaults.get("ntermo"),
+            destino=item.get("destino") or defaults.get("destino"),
+        ))
+
+    db.commit()
+    db.refresh(job)
+    job_queue.enqueue(job.id)
+    return job
+
+
+@router.post("/parse-spreadsheet", response_model=SpreadsheetParseResponse)
+async def parse_spreadsheet_preview(
+    file: UploadFile = File(..., description="Arquivo .xlsx ou .csv com colunas RP e Descrição"),
+    sheet_name: Optional[str] = Form(None, description="Nome da aba do Excel (opcional)")
+):
+    """
+    Lê uma planilha e retorna um preview dos itens, sem criar nenhum job.
+    """
+    if not file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nome de arquivo inválido."
+        )
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Arquivo vazio."
+        )
+
+    result = parse_spreadsheet(file_bytes, file.filename, sheet_name=sheet_name)
+
+    if not result.items:
+        detail = "Nenhum item válido encontrado na planilha."
+        if result.invalid_rows:
+            detail += " " + " | ".join(result.invalid_rows[:3])
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+    return SpreadsheetParseResponse(
+        items=[item.to_dict() for item in result.items],
+        invalid_rows=result.invalid_rows,
+        detected_columns=result.detected_columns,
+        total_items=result.total_items,
+        group_count=result.group_count
+    )
+
+
+@router.post("/batch", response_model=JobResponse, status_code=status.HTTP_201_CREATED)
+def create_batch_job(data: JobBatchCreate, db: Session = Depends(get_db)):
+    """
+    Cria um job com múltiplos itens, cada qual com sua própria descrição e
+    parâmetros opcionais por linha (origem, termo e destino).
+    """
+    gov_user = data.gov_username.strip()
+
+    credential = db.query(UserCredential).filter(
+        UserCredential.gov_username == gov_user
+    ).first()
+    if not credential:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Credencial para o usuário '{gov_user}' não cadastrada. Cadastre em /api/credentials primeiro."
+        )
+
+    if not data.items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A lista de itens está vazia."
+        )
+
+    # Validação dos valores herdados
+    defaults = {
+        "origem": data.origem,
+        "ntermo": data.ntermo,
+        "destino": data.destino,
+        "descricao": None,
+    }
+    if not data.origem or not data.ntermo or not data.destino:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe os valores padrão de 'origem', 'ntermo' e 'destino' no formulário."
+        )
+
+    normalized_items = []
+    for item in data.items:
+        rp = str(item.rp).strip()
+        if not rp:
+            continue
+        normalized_items.append({
+            "rp": rp,
+            "description": (item.description or "").strip(),
+            "origem": (item.origem or "").strip() or None,
+            "ntermo": (item.ntermo or "").strip() or None,
+            "destino": (item.destino or "").strip() or None,
+        })
+
+    if not normalized_items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nenhum RP válido informado."
+        )
+
+    job = _enqueue_batch_job(
+        db=db,
+        gov_user=gov_user,
+        credential=credential,
+        items=normalized_items,
+        params_payload={"origem": data.origem, "ntermo": data.ntermo, "destino": data.destino},
+        defaults=defaults,
+        dry_run=data.dry_run
+    )
     return job
 
 
@@ -214,7 +372,11 @@ def reprocess_failed_items(
         new_item = JobItem(
             job_id=new_job.id,
             item_identifier=item.item_identifier,
-            status=ItemStatus.PENDING
+            status=ItemStatus.PENDING,
+            description_expected=item.description_expected,
+            origem=item.origem,
+            ntermo=item.ntermo,
+            destino=item.destino,
         )
         db.add(new_item)
 

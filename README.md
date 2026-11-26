@@ -18,9 +18,15 @@ Substitui a antiga interface desktop acoplada com tela de logs por uma **arquite
    - **Status por Item (RP / Termo):** Tabela interativa com badges de estado (`Pendente`, `Incorporado`, `Recebido`, `Falhou`) e mensagem amigável e objetiva quando falha (ex: *"RP não encontrado no filtro"*, *"Descrição divergente"*).
    - **Reprocessamento Seletivo:** Botão para reprocessar apenas os itens com falha do job anterior.
    - **Observabilidade Interna:** Evidências técnicas (captura de tela + snapshot HTML) salvas em disco no servidor apenas para diagnóstico de suporte.
-4. **Modo Simulação (`dry_run`):**
+4. **Planilhas com Múltiplas Descrições:**
+   - Aceita `.xlsx` e `.csv` com colunas `RP`/`Patrimonio` e `Descrição` (além de colunas opcionais `Órgão`, `Nº Termo`, `Unidade`).
+   - Os itens são **agrupados por descrição**: o filtro do SispatWeb é aplicado uma única vez por grupo (ex.: 5 RPs de "CADEIRA" => 1 filtro), sem perder a descrição individual de cada RP.
+   - Cada item mantém sua própria descrição esperada e parâmetros por linha.
+5. **Valores Padrão na Interface:**
+   - Órgão de Origem começa selecionado em **FISP** e Unidade de Destino em **UNIDADE DE PATRIMONIO** (os mais usados no dia a dia).
+6. **Modo Simulação (`dry_run`):**
    - Permite simular a automação completa parando antes da confirmação destrutiva final.
-5. **Automação Desacoplada & Testes Sem Homologação:**
+7. **Automação Desacoplada & Testes Sem Homologação:**
    - Suíte de 22 testes automatizados cobrindo regras unitárias, seletores Playwright via fixtures HTML locais e testes de integração de API/Fila com `MockAutomationClient`.
 
 ---
@@ -35,7 +41,8 @@ robo-patrimonio/
 │   │   ├── crypto.py          # Criptografia Fernet/AES de credenciais em repouso
 │   │   ├── enums.py           # JobStatus, ItemStatus, TaskType
 │   │   ├── errors.py          # Exceções e mapeamento de mensagens amigáveis
-│   │   └── rp_parser.py       # Parser de RPs (intervalos, vírgulas, quebras de linha)
+│   │   ├── rp_parser.py       # Parser de RPs (intervalos, vírgulas, quebras de linha)
+│   │   └── spreadsheet_parser.py # Parser de .xlsx/.csv com descrição por item
 │   ├── db/                    # Persistência e modelos SQLAlchemy
 │   │   ├── models.py          # Tabelas: AppUser, UserCredential, AutomationJob, JobItem, JobEvidence, Orgao, UnidadeLocalizacao
 │   │   └── session.py         # Configuração de sessões de banco
@@ -94,3 +101,14 @@ Os testes rodam sem necessidade de acesso à internet nem ao SispatWeb de produ�
 ```bash
 pytest -v
 ```
+
+**Resultado atual:** 33 testes passando, cobrindo inclusive o parser de planilhas e o agrupamento por descrição com `MockAutomationClient`.
+
+---
+
+## 📡 Novos Endpoints para Planilhas
+
+| Método | Rota | Finalidade |
+|---|---|---|
+| `POST` | `/api/jobs/parse-spreadsheet` | Envia o arquivo (`.xlsx`/`.csv`) e retorna o preview com total de itens, descrições detectadas e linhas inválidas. |
+| `POST` | `/api/jobs/batch` | Cria o job com os itens retornados no preview, agrupando automaticamente as filtragens por descrição. |

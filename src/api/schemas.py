@@ -38,6 +38,46 @@ class JobCreate(BaseModel):
     dry_run: bool = Field(False, description="Executa em modo simulação sem efetivar alterações destrutivas")
 
 
+class BatchItem(BaseModel):
+    """Item individual com sua própria descrição (planilha heterogênea)."""
+    rp: str = Field(..., description="Número do RP/Patrimônio")
+    description: str = Field("", description="Descrição do bem deste item")
+    origem: Optional[str] = Field(None, description="Órgão de origem específico da linha (opcional)")
+    ntermo: Optional[str] = Field(None, description="Nº do termo específico da linha (opcional)")
+    destino: Optional[str] = Field(None, description="Unidade de destino específica da linha (opcional)")
+
+
+class JobBatchCreate(BaseModel):
+    """Criação de um job a partir de múltiplos itens com descrições diferentes."""
+    gov_username: str = Field(..., description="Usuário do Governo Digital associado a esta execução")
+    task_type: TaskType = Field(TaskType.INCORPORAR, description="Tipo de tarefa")
+    items: List[BatchItem] = Field(..., description="Lista de itens com RP e descrição individual")
+
+    # Valores padrão/herdados caso a linha não informe
+    origem: Optional[str] = Field(None, description="Órgão de Origem padrão")
+    ntermo: Optional[str] = Field(None, description="Nº do Termo padrão")
+    destino: Optional[str] = Field(None, description="Unidade de Destino padrão")
+
+    dry_run: bool = Field(False, description="Executa em modo simulação sem efetivar alterações destrutivas")
+
+
+class SpreadsheetPreviewItem(BaseModel):
+    rp: str
+    description: str
+    origem: Optional[str] = None
+    ntermo: Optional[str] = None
+    destino: Optional[str] = None
+
+
+class SpreadsheetParseResponse(BaseModel):
+    """Resposta do endpoint de preview da planilha."""
+    items: List[SpreadsheetPreviewItem]
+    invalid_rows: List[str]
+    detected_columns: dict
+    total_items: int
+    group_count: int
+
+
 class JobReprocessRequest(BaseModel):
     dry_run: bool = Field(False, description="Reprocessar em modo simulação")
 
@@ -49,6 +89,7 @@ class JobItemResponse(BaseModel):
     id: int
     item_identifier: str
     status: ItemStatus
+    description_expected: Optional[str] = None
     error_message: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None

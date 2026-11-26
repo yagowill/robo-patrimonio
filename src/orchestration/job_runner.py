@@ -166,80 +166,108 @@ class JobRunner:
             db.close()
 
     def _execute_incorporar(self, db, job: AutomationJob, client: Any, params: dict):
-        """Executa o fluxo de incorporação de bens patrimoniais."""
-        origem = params.get("origem", "")
-        ntermo = params.get("ntermo", "")
-        descricao = params.get("descricao", "")
-        destino = params.get("destino", "")
+        """
+        Executa o fluxo de incorporação de bens patrimoniais.
+
+        Itens com descrições diferentes são agrupados por (origem, termo, descrição):
+        o filtro do SispatWeb é aplicado apenas uma vez por grupo, evitando buscas
+        redundantes quando a planilha contém descrições heterogêneas.
+        """
+        default_origem = params.get("origem", "")
+        default_ntermo = params.get("ntermo", "")
+        default_descricao = params.get("descricao", "")
+        default_destino = params.get("destino", "")
 
         job.current_step = "Acessando tela de 'Entrada por Transferência Não Incorporado'..."
         db.commit()
         client.navigate_to_incorporar()
 
-        job.current_step = "Aplicando filtros de busca..."
-        db.commit()
-        client.filter_incorporar(origem, ntermo, descricao)
-
-        # Itera sobre os itens pendentes do job
         pending_items = [it for it in job.items if it.status == ItemStatus.PENDING]
         total = len(job.items)
 
-        for index, item in enumerate(pending_items, start=1):
-            rp = item.item_identifier
-            job.current_step = f"Processando RP {rp} ({job.processed_items + 1}/{total})..."
+        # Agrupa preservando a ordem de aparição na planilha
+        groups: dict = {}
+        for item in pending_items:
+            key = (
+                (item.origem or default_origem or "").strip(),
+                (item.ntermo or default_ntermo or "").strip(),
+                (item.description_expected or default_descricao or "").strip(),
+            )
+            groups.setdefault(key, []).append(item)
+
+        group_total = len(groups)
+
+        for group_index, (group_key, group_items) in enumerate(groups.items(), start=1):
+            group_origem, group_ntermo, group_descricao = group_key
+
+            job.current_step = (
+                f"Filtrando grupo {group_index}/{group_total}: "
+                f"{group_descricao or 'sem descrição'}..."
+            )
             db.commit()
+            client.filter_incorporar(group_origem, group_ntermo, group_descricao)
 
-            event_bus.publish_sync({
-                "event": "item_processing",
-                "job_id": job.id,
-                "item_id": item.id,
-                "rp": rp,
-                "current_step": job.current_step,
-                "processed_items": job.processed_items,
-                "total_items": total
-            })
+            for item in group_items:
+                rp = item.item_identifier
+                item_destino = (item.destino or default_destino or "").strip()
 
-            try:
-                res = client.incorporate_item(
-                    rp=rp,
-                    destino=destino,
-                    descricao_esperada=descricao,
-                    dry_run=job.dry_run
+                job.current_step = (
+                    f"Grupo {group_index}/{group_total} - processando RP {rp} "
+                    f"({job.processed_items + 1}/{total})..."
                 )
+                db.commit()
 
-                if res.get("success"):
-                    item.status = ItemStatus.INCORPORATED
-                    item.error_message = None
-                    item.finished_at = datetime.utcnow()
-                    job.success_items += 1
-                else:
+                event_bus.publish_sync({
+                    "event": "item_processing",
+                    "job_id": job.id,
+                    "item_id": item.id,
+                    "rp": rp,
+                    "current_step": job.current_step,
+                    "processed_items": job.processed_items,
+                    "total_items": total
+                })
+
+                try:
+                    res = client.incorporate_item(
+                        rp=rp,
+                        destino=item_destino,
+                        descricao_esperada=group_descricao,
+                        dry_run=job.dry_run
+                    )
+
+                    if res.get("success"):
+                        item.status = ItemStatus.INCORPORATED
+                        item.error_message = None
+                        item.finished_at = datetime.utcnow()
+                        job.success_items += 1
+                    else:
+                        item.status = ItemStatus.FAILED
+                        item.error_message = map_automation_error_to_friendly_message(res.get("error", "Erro ao incorporar"))
+                        item.finished_at = datetime.utcnow()
+                        job.failed_items += 1
+                        self._record_evidence(db, client, job.id, rp, "item_error")
+
+                except Exception as item_err:
+                    friendly_msg = map_automation_error_to_friendly_message(item_err)
                     item.status = ItemStatus.FAILED
-                    item.error_message = map_automation_error_to_friendly_message(res.get("error", "Erro ao incorporar"))
+                    item.error_message = friendly_msg
                     item.finished_at = datetime.utcnow()
                     job.failed_items += 1
-                    self._record_evidence(db, client, job.id, rp, "item_error")
+                    self._record_evidence(db, client, job.id, rp, "item_exception")
 
-            except Exception as item_err:
-                friendly_msg = map_automation_error_to_friendly_message(item_err)
-                item.status = ItemStatus.FAILED
-                item.error_message = friendly_msg
-                item.finished_at = datetime.utcnow()
-                job.failed_items += 1
-                self._record_evidence(db, client, job.id, rp, "item_exception")
+                job.processed_items += 1
+                db.commit()
 
-            job.processed_items += 1
-            db.commit()
-
-            event_bus.publish_sync({
-                "event": "item_updated",
-                "job_id": job.id,
-                "item_id": item.id,
-                "rp": rp,
-                "status": item.status.value,
-                "error_message": item.error_message,
-                "processed_items": job.processed_items,
-                "total_items": total
-            })
+                event_bus.publish_sync({
+                    "event": "item_updated",
+                    "job_id": job.id,
+                    "item_id": item.id,
+                    "rp": rp,
+                    "status": item.status.value,
+                    "error_message": item.error_message,
+                    "processed_items": job.processed_items,
+                    "total_items": total
+                })
 
     def _execute_receber(self, db, job: AutomationJob, client: Any, params: dict):
         """Executa o fluxo de recebimento de termos distribuídos não recebidos."""

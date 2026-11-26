@@ -199,6 +199,60 @@ def serve_web_ui():
         </form>
       </div>
 
+      <!-- Card: Importação de Planilha com Múltiplas Descrições -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h2 class="text-base font-semibold text-slate-800 flex items-center space-x-2 mb-3">
+          <i class="fa-solid fa-file-excel text-emerald-600"></i>
+          <span>Importar Planilha (RP + Descrição)</span>
+        </h2>
+
+        <p class="text-xs text-slate-500 mb-3">
+          Ideal quando a lista possui <b>várias descrições diferentes</b>. O robô agrupa por descrição e filtra uma única vez por grupo.
+        </p>
+
+        <form id="form-spreadsheet" class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Arquivo (.xlsx ou .csv)</label>
+            <input type="file" id="sheet-file" accept=".xlsx,.xlsm,.csv" required
+                   class="mt-1 w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold">
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Conta GovDigital para Execução</label>
+            <select id="sheet-user-select" required class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none bg-white">
+              <option value="">Selecione a conta...</option>
+            </select>
+          </div>
+
+          <div class="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-500" id="sheet-preview-empty">
+            Faça o upload de uma planilha para visualizar o prévia dos itens.
+          </div>
+
+          <div id="sheet-preview-container" class="hidden">
+            <div class="flex items-center justify-between mb-2">
+              <span id="sheet-summary" class="text-xs font-semibold text-slate-700"></span>
+              <span id="sheet-invalid-warning" class="text-xs text-rose-600"></span>
+            </div>
+            <div class="max-h-40 overflow-y-auto border border-slate-200 rounded-lg">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th class="py-1.5 px-2 font-semibold">RP</th>
+                    <th class="py-1.5 px-2 font-semibold">Descrição</th>
+                  </tr>
+                </thead>
+                <tbody id="sheet-preview-body" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <button type="submit" id="sheet-start-btn" disabled class="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-sm transition flex items-center justify-center space-x-2">
+            <i class="fa-solid fa-play"></i>
+            <span>Iniciar Incorporação da Planilha</span>
+          </button>
+        </form>
+      </div>
+
       <!-- Card: Tarefa de Recebimento de Termos -->
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
         <h2 class="text-base font-semibold text-slate-800 flex items-center space-x-2 mb-3">
@@ -292,13 +346,14 @@ def serve_web_ui():
               <thead class="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
                 <tr>
                   <th class="py-2 px-3 font-semibold">Identificador (RP)</th>
+                  <th class="py-2 px-3 font-semibold">Descrição Esperada</th>
                   <th class="py-2 px-3 font-semibold">Status</th>
                   <th class="py-2 px-3 font-semibold">Mensagem / Diagnóstico</th>
                 </tr>
               </thead>
               <tbody id="items-table-body" class="divide-y divide-slate-100">
                 <tr>
-                  <td colspan="3" class="py-4 text-center text-slate-400">Nenhum item carregado.</td>
+                  <td colspan="4" class="py-4 text-center text-slate-400">Nenhum item carregado.</td>
                 </tr>
               </tbody>
             </table>
@@ -346,6 +401,7 @@ def serve_web_ui():
   <script>
     let activeJobId = null;
     let cachedItems = [];
+    let cachedSpreadsheetItems = [];
     let currentItemFilter = 'all';
 
     // Status Map para Badges Amigáveis
@@ -379,14 +435,30 @@ def serve_web_ui():
         const orgaos = await orgRes.json();
         const unidades = await unRes.json();
 
+        // Valores padrão mais usados no dia a dia
         const orgSelect = document.getElementById('inc-origem-select');
-        orgSelect.innerHTML = orgaos.map(o => `<option value="${o.nome}">${o.nome}</option>`).join('');
+        orgSelect.innerHTML = buildOptions(orgaos, 'FISP');
 
         const unSelect = document.getElementById('inc-destino-select');
-        unSelect.innerHTML = unidades.map(u => `<option value="${u.nome}">${u.nome}</option>`).join('');
+        unSelect.innerHTML = buildOptions(unidades, 'UNIDADE DE PATRIMONIO');
       } catch (err) {
         console.error('Erro ao carregar catálogo:', err);
       }
+    }
+
+    // Gera as <option> marcando como selecionada a que contém o termo padrão
+    function buildOptions(items, defaultTerm) {
+      const normalizedTerm = defaultTerm.toUpperCase();
+      let selectedIndex = -1;
+      items.forEach((item, index) => {
+        if (selectedIndex === -1 && item.nome.toUpperCase().includes(normalizedTerm)) {
+          selectedIndex = index;
+        }
+      });
+      if (selectedIndex === -1) selectedIndex = 0;
+      return items.map((item, index) =>
+        `<option value="${item.nome}"${index === selectedIndex ? ' selected' : ''}>${item.nome}</option>`
+      ).join('');
     }
 
     // Carrega Contas / Credenciais cadastradas
@@ -396,16 +468,20 @@ def serve_web_ui():
         const creds = await res.json();
         const incSelect = document.getElementById('inc-user-select');
         const recSelect = document.getElementById('rec-user-select');
+        const sheetSelect = document.getElementById('sheet-user-select');
 
         if (creds.length === 0) {
-          incSelect.innerHTML = '<option value="">Cadastre uma credencial acima primeiro</option>';
-          recSelect.innerHTML = '<option value="">Cadastre uma credencial acima primeiro</option>';
+          const msg = '<option value="">Cadastre uma credencial acima primeiro</option>';
+          incSelect.innerHTML = msg;
+          recSelect.innerHTML = msg;
+          sheetSelect.innerHTML = msg;
           return;
         }
 
         const options = creds.map(c => `<option value="${c.gov_username}">${c.gov_username}</option>`).join('');
         incSelect.innerHTML = options;
         recSelect.innerHTML = options;
+        sheetSelect.innerHTML = options;
       } catch (err) {
         console.error('Erro ao carregar credenciais:', err);
       }
@@ -514,7 +590,7 @@ def serve_web_ui():
       if (currentItemFilter === 'success') items = items.filter(it => it.status === 'incorporated' || it.status === 'received');
 
       if (items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-slate-400">Nenhum item encontrado com o filtro atual.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-400">Nenhum item encontrado com o filtro atual.</td></tr>';
         return;
       }
 
@@ -523,6 +599,7 @@ def serve_web_ui():
         return `
           <tr class="hover:bg-slate-50">
             <td class="py-2 px-3 font-mono font-medium text-slate-700">${it.item_identifier}</td>
+            <td class="py-2 px-3 text-slate-600">${it.description_expected || '<span class="text-slate-400">-</span>'}</td>
             <td class="py-2 px-3">
               <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${st.class}">${st.label}</span>
             </td>
@@ -598,6 +675,82 @@ def serve_web_ui():
           }
         } catch (err) {
           alert('Erro na requisição.');
+        }
+      });
+
+      // Preview da planilha ao selecionar arquivo
+      document.getElementById('sheet-file').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        cachedSpreadsheetItems = [];
+        document.getElementById('sheet-start-btn').disabled = true;
+
+        if (!file) {
+          document.getElementById('sheet-preview-empty').classList.remove('hidden');
+          document.getElementById('sheet-preview-container').classList.add('hidden');
+          return;
+        }
+
+        const formData = new FormData();
+        formData.append('file', file);
+
+        try {
+          const res = await fetch('/api/jobs/parse-spreadsheet', { method: 'POST', body: formData });
+          if (!res.ok) {
+            const err = await res.json();
+            alert(err.detail || 'Falha ao ler planilha.');
+            return;
+          }
+
+          const preview = await res.json();
+          cachedSpreadsheetItems = preview.items;
+          document.getElementById('sheet-preview-empty').classList.add('hidden');
+          document.getElementById('sheet-preview-container').classList.remove('hidden');
+          document.getElementById('sheet-summary').innerText =
+            `${preview.total_items} itens · ${preview.group_count} descrições diferentes`;
+          document.getElementById('sheet-invalid-warning').innerText =
+            preview.invalid_rows.length ? `${preview.invalid_rows.length} linha(s) ignorada(s)` : '';
+
+          document.getElementById('sheet-preview-body').innerHTML = preview.items.slice(0, 50).map(item =>
+            `<tr><td class="py-1.5 px-2 font-mono text-slate-700">${item.rp}</td><td class="py-1.5 px-2 text-slate-600">${item.description || '-'}</td></tr>`
+          ).join('');
+
+          document.getElementById('sheet-start-btn').disabled = cachedSpreadsheetItems.length === 0;
+        } catch (err) {
+          alert('Erro ao processar a planilha.');
+        }
+      });
+
+      // Submeter planilha com itens multi-descrição
+      document.getElementById('form-spreadsheet').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (cachedSpreadsheetItems.length === 0) return;
+
+        const payload = {
+          gov_username: document.getElementById('sheet-user-select').value,
+          task_type: 'incorporar',
+          items: cachedSpreadsheetItems,
+          origem: document.getElementById('inc-origem-select').value,
+          ntermo: document.getElementById('inc-ntermo').value,
+          destino: document.getElementById('inc-destino-select').value,
+          dry_run: document.getElementById('dry-run-toggle').checked
+        };
+
+        try {
+          const res = await fetch('/api/jobs/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            const newJob = await res.json();
+            selectJob(newJob.id);
+            loadJobs();
+          } else {
+            const err = await res.json();
+            alert(err.detail || 'Erro ao criar job em lote.');
+          }
+        } catch (err) {
+          alert('Erro de conexão.');
         }
       });
 

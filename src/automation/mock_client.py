@@ -36,6 +36,8 @@ class MockAutomationClient:
         self.is_browser_started = False
         self.is_logged_in = False
         self.captured_evidences = []
+        self.filter_calls = []
+        self.incorporate_calls = []
 
     def start_browser(self):
         self.is_browser_started = True
@@ -55,7 +57,7 @@ class MockAutomationClient:
         pass
 
     def filter_incorporar(self, origem: str, ntermo: str, descricao: str):
-        pass
+        self.filter_calls.append((origem, ntermo, descricao))
 
     def incorporate_item(
         self,
@@ -64,6 +66,8 @@ class MockAutomationClient:
         descricao_esperada: str,
         dry_run: bool = False
     ) -> Dict[str, Any]:
+        self.incorporate_calls.append((rp, descricao_esperada, destino))
+
         if rp in self.mismatch_items:
             raise DescriptionMismatchError(expected=descricao_esperada, actual="DIVERGENTE NO SISTEMA")
 

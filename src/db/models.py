@@ -96,6 +96,12 @@ class JobItem(Base):
     item_identifier = Column(String(100), nullable=False)  # Ex: "105432"
     status = Column(SQLEnum(ItemStatus), default=ItemStatus.PENDING, nullable=False, index=True)
 
+    # Campos individuais do item (para planilhas heterogêneas com valores por linha)
+    description_expected = Column(Text, nullable=True)
+    origem = Column(Text, nullable=True)
+    ntermo = Column(Text, nullable=True)
+    destino = Column(Text, nullable=True)
+
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     finished_at = Column(DateTime, nullable=True)

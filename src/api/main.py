@@ -1,0 +1,675 @@
+"""
+Aplicação Principal FastAPI para o Robô Patrimônio SispatWeb.
+Disponibiliza rotas REST, canal SSE para tempo real e interface web completa (SPA).
+"""
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
+
+from src.db.session import init_db
+from src.orchestration.queue import job_queue
+from src.api.routes import jobs, credentials, catalog, events
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Ciclo de vida da aplicação: inicializa banco e fila na subida e para na descida."""
+    # Inicializa banco de dados
+    init_db()
+    # Inicia a fila de execução em background
+    job_queue.start()
+    yield
+    # Finaliza a fila no encerramento
+    job_queue.stop(wait=False)
+
+
+app = FastAPI(
+    title="Robô Patrimônio SispatWeb - API",
+    description="Automação Web Desacoplada para Incorporação e Recebimento no SispatWeb.",
+    version="2.0.0",
+    lifespan=lifespan
+)
+
+# Configuração de CORS para permitir acessos locais e de rede interna
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Registro dos roteadores
+app.include_router(jobs.router)
+app.include_router(credentials.router)
+app.include_router(catalog.router)
+app.include_router(events.router)
+
+
+@app.get("/", response_class=HTMLResponse, tags=["UI"])
+def serve_web_ui():
+    """
+    Interface Web Moderna orientada a estados visuais e progresso em tempo real,
+    substituindo a antiga tela de logs brutos por uma UX limpa e intuitiva.
+    """
+    html_content = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Robô Patrimônio SispatWeb</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    .badge-queued { background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .badge-processing { background-color: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
+    .badge-completed { background-color: #d1fae5; color: #065f46; border: 1px solid #a7f3d0; }
+    .badge-completed_with_errors { background-color: #ffedd5; color: #9a3412; border: 1px solid #fed7aa; }
+    .badge-failed { background-color: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .badge-pending { background-color: #f3f4f6; color: #4b5563; }
+    .badge-incorporated { background-color: #d1fae5; color: #065f46; }
+    .badge-received { background-color: #e0e7ff; color: #3730a3; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Topbar -->
+  <header class="bg-indigo-700 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <i class="fa-solid fa-robot text-2xl text-indigo-200"></i>
+        <div>
+          <h1 class="text-xl font-bold tracking-tight">Robô Patrimônio SispatWeb</h1>
+          <p class="text-xs text-indigo-200">Painel de Automação & Controle de Sessões</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-3 text-sm">
+        <span id="sse-indicator" class="flex items-center space-x-2 text-xs bg-indigo-800 px-3 py-1 rounded-full text-indigo-200">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Tempo Real Ativo</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Coluna Esquerda: Formulários de Ação e Credenciais (4 cols) -->
+    <div class="lg:col-span-5 space-y-6">
+      
+      <!-- Card: Credencial GovDigital -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h2 class="text-base font-semibold text-slate-800 flex items-center justify-between">
+          <span class="flex items-center space-x-2">
+            <i class="fa-solid fa-key text-indigo-600"></i>
+            <span>Credencial do Governo Digital</span>
+          </span>
+          <span class="text-xs font-normal text-slate-400">Armazenamento Criptografado</span>
+        </h2>
+        <form id="form-credential" class="mt-4 space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Usuário do Governo Digital</label>
+            <input type="text" id="cred-username" placeholder="ex: 00000000000 ou usuario.gov" required
+                   class="mt-1 w-full text-sm px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Senha</label>
+            <input type="password" id="cred-password" placeholder="••••••••" required
+                   class="mt-1 w-full text-sm px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none">
+          </div>
+          <button type="submit" class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-2 px-4 rounded-lg transition">
+            Salvar / Atualizar Credencial
+          </button>
+        </form>
+      </div>
+
+      <!-- Card: Nova Tarefa de Incorporação -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <div class="flex border-b border-slate-200 mb-4 pb-2 justify-between items-center">
+          <h2 class="text-base font-semibold text-slate-800 flex items-center space-x-2">
+            <i class="fa-solid fa-boxes-stacked text-indigo-600"></i>
+            <span>Nova Incorporação</span>
+          </h2>
+          <label class="flex items-center space-x-2 text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-200 cursor-pointer">
+            <input type="checkbox" id="dry-run-toggle" class="rounded text-amber-600">
+            <span>Modo Simulação (Dry-Run)</span>
+          </label>
+        </div>
+
+        <form id="form-incorporate" class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Conta GovDigital para Execução</label>
+            <select id="inc-user-select" required class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none bg-white">
+              <option value="">Selecione uma conta cadastrada...</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Órgão de Origem</label>
+            <select id="inc-origem-select" required class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none bg-white">
+              <option value="">Carregando órgãos...</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-600">Nº do Termo</label>
+              <input type="text" id="inc-ntermo" placeholder="ex: 123/2026" required
+                     class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600">Descrição do Bem</label>
+              <input type="text" id="inc-descricao" placeholder="ex: COMPUTADOR" required
+                     class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Unidade de Destino</label>
+            <select id="inc-destino-select" required class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none bg-white">
+              <option value="">Carregando unidades...</option>
+            </select>
+          </div>
+
+          <div>
+            <div class="flex justify-between items-center">
+              <label class="block text-xs font-medium text-slate-600">Lista de RPs (Patrimônios)</label>
+              <span id="rp-count-badge" class="text-xs text-slate-400">0 RPs identificados</span>
+            </div>
+            <textarea id="inc-rps-input" rows="4" placeholder="Ex: 1000:1010 ou 1024, 1025 ou quebra de linha" required
+                      class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none font-mono"></textarea>
+            <p class="text-[11px] text-slate-400 mt-1">Suporta intervalos (inicio:fim), vírgulas ou quebras de linha.</p>
+          </div>
+
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold py-2.5 px-4 rounded-lg shadow-sm transition flex items-center justify-center space-x-2">
+            <i class="fa-solid fa-play"></i>
+            <span>Iniciar Incorporação</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- Card: Tarefa de Recebimento de Termos -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h2 class="text-base font-semibold text-slate-800 flex items-center space-x-2 mb-3">
+          <i class="fa-solid fa-inbox text-indigo-600"></i>
+          <span>Receber Distribuídos Não Recebidos</span>
+        </h2>
+        <form id="form-receive" class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600">Conta GovDigital</label>
+            <select id="rec-user-select" required class="mt-1 w-full text-sm px-3 py-2 border rounded-lg outline-none bg-white">
+              <option value="">Selecione a conta...</option>
+            </select>
+          </div>
+          <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-sm transition flex items-center justify-center space-x-2">
+            <i class="fa-solid fa-check-double"></i>
+            <span>Receber Todos os Termos Pendentes</span>
+          </button>
+        </form>
+      </div>
+
+    </div>
+
+    <!-- Coluna Direita: Dashboard de Progresso, Detalhe do Job e Itens (7 cols) -->
+    <div class="lg:col-span-7 space-y-6">
+      
+      <!-- Card: Status e Progresso Visual do Job Selecionado -->
+      <div id="job-detail-card" class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 hidden">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div>
+            <div class="flex items-center space-x-2">
+              <span id="job-task-badge" class="text-xs uppercase font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">INCORPORAR</span>
+              <span id="job-id-title" class="font-bold text-slate-800 text-lg">Job #1</span>
+              <span id="job-status-badge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full badge-processing">Em processamento</span>
+              <span id="job-dryrun-badge" class="hidden text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">Simulação</span>
+            </div>
+            <p id="job-user-subtitle" class="text-xs text-slate-500 mt-0.5">Executado por: <b>-</b></p>
+          </div>
+          <div id="job-actions-container">
+            <button id="btn-reprocess-failed" class="hidden bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition flex items-center space-x-1.5 shadow-sm">
+              <i class="fa-solid fa-arrows-rotate"></i>
+              <span>Reprocessar Falhas</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Etapa Atual e Barra de Progresso -->
+        <div class="mt-4 space-y-2">
+          <div class="flex justify-between items-center text-xs font-medium">
+            <span id="job-current-step" class="text-slate-700 flex items-center space-x-1.5">
+              <i class="fa-solid fa-circle-notch animate-spin text-indigo-600 mr-1"></i>
+              <span>Aguardando início...</span>
+            </span>
+            <span id="job-progress-counter" class="text-slate-500 font-mono">0 / 0 (0%)</span>
+          </div>
+
+          <div class="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+            <div id="job-progress-bar" class="bg-indigo-600 h-3 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+
+          <!-- Resumo de Sucesso x Falhas -->
+          <div class="flex items-center space-x-4 pt-1 text-xs">
+            <span class="text-emerald-700 flex items-center space-x-1">
+              <i class="fa-solid fa-check"></i>
+              <span>Sucessos: <b id="stat-success">0</b></span>
+            </span>
+            <span class="text-rose-700 flex items-center space-x-1">
+              <i class="fa-solid fa-xmark"></i>
+              <span>Falhas: <b id="stat-failed">0</b></span>
+            </span>
+            <span class="text-slate-500 flex items-center space-x-1">
+              <i class="fa-solid fa-list-check"></i>
+              <span>Total: <b id="stat-total">0</b></span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Tabela de Itens (RPs / Termos) -->
+        <div class="mt-5">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-semibold text-slate-700 uppercase tracking-wider">Itens Processados</h3>
+            <!-- Filtro de Itens -->
+            <div class="flex space-x-1 text-xs">
+              <button class="filter-item-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium" data-filter="all">Todos</button>
+              <button class="filter-item-btn px-2 py-0.5 rounded text-slate-500 hover:bg-slate-100" data-filter="failed">Com Falha</button>
+              <button class="filter-item-btn px-2 py-0.5 rounded text-slate-500 hover:bg-slate-100" data-filter="success">Concluídos</button>
+            </div>
+          </div>
+
+          <div class="max-h-72 overflow-y-auto border border-slate-200 rounded-lg">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
+                <tr>
+                  <th class="py-2 px-3 font-semibold">Identificador (RP)</th>
+                  <th class="py-2 px-3 font-semibold">Status</th>
+                  <th class="py-2 px-3 font-semibold">Mensagem / Diagnóstico</th>
+                </tr>
+              </thead>
+              <tbody id="items-table-body" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="3" class="py-4 text-center text-slate-400">Nenhum item carregado.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card: Histórico de Jobs Recentes -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h2 class="text-base font-semibold text-slate-800 mb-3 flex items-center justify-between">
+          <span class="flex items-center space-x-2">
+            <i class="fa-solid fa-clock-rotate-left text-indigo-600"></i>
+            <span>Histórico de Tarefas</span>
+          </span>
+          <button id="btn-refresh-history" class="text-xs text-indigo-600 hover:text-indigo-800 font-medium">
+            <i class="fa-solid fa-rotate-right mr-1"></i>Atualizar
+          </button>
+        </h2>
+
+        <div class="max-h-96 overflow-y-auto border border-slate-200 rounded-lg">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
+              <tr>
+                <th class="py-2.5 px-3 font-semibold">ID</th>
+                <th class="py-2.5 px-3 font-semibold">Tarefa</th>
+                <th class="py-2.5 px-3 font-semibold">Conta</th>
+                <th class="py-2.5 px-3 font-semibold">Status</th>
+                <th class="py-2.5 px-3 font-semibold">Progresso</th>
+                <th class="py-2.5 px-3 font-semibold text-right">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="jobs-table-body" class="divide-y divide-slate-100">
+              <tr>
+                <td colspan="6" class="py-4 text-center text-slate-400">Carregando histórico...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- Script do Frontend -->
+  <script>
+    let activeJobId = null;
+    let cachedItems = [];
+    let currentItemFilter = 'all';
+
+    // Status Map para Badges Amigáveis
+    const statusLabels = {
+      queued: { label: 'Na fila', class: 'badge-queued' },
+      processing: { label: 'Em processamento', class: 'badge-processing' },
+      completed: { label: 'Concluído', class: 'badge-completed' },
+      completed_with_errors: { label: 'Concluído com falhas', class: 'badge-completed_with_errors' },
+      failed: { label: 'Falhou', class: 'badge-failed' },
+      pending: { label: 'Pendente', class: 'badge-pending' },
+      incorporated: { label: 'Incorporado', class: 'badge-incorporated' },
+      received: { label: 'Recebido', class: 'badge-received' }
+    };
+
+    // Inicialização
+    document.addEventListener('DOMContentLoaded', () => {
+      loadCredentials();
+      loadCatalog();
+      loadJobs();
+      setupSSE();
+      setupFormListeners();
+    });
+
+    // Carrega Órgãos e Unidades de Destino
+    async function loadCatalog() {
+      try {
+        const [orgRes, unRes] = await Promise.all([
+          fetch('/api/catalog/orgaos'),
+          fetch('/api/catalog/unidades')
+        ]);
+        const orgaos = await orgRes.json();
+        const unidades = await unRes.json();
+
+        const orgSelect = document.getElementById('inc-origem-select');
+        orgSelect.innerHTML = orgaos.map(o => `<option value="${o.nome}">${o.nome}</option>`).join('');
+
+        const unSelect = document.getElementById('inc-destino-select');
+        unSelect.innerHTML = unidades.map(u => `<option value="${u.nome}">${u.nome}</option>`).join('');
+      } catch (err) {
+        console.error('Erro ao carregar catálogo:', err);
+      }
+    }
+
+    // Carrega Contas / Credenciais cadastradas
+    async function loadCredentials() {
+      try {
+        const res = await fetch('/api/credentials');
+        const creds = await res.json();
+        const incSelect = document.getElementById('inc-user-select');
+        const recSelect = document.getElementById('rec-user-select');
+
+        if (creds.length === 0) {
+          incSelect.innerHTML = '<option value="">Cadastre uma credencial acima primeiro</option>';
+          recSelect.innerHTML = '<option value="">Cadastre uma credencial acima primeiro</option>';
+          return;
+        }
+
+        const options = creds.map(c => `<option value="${c.gov_username}">${c.gov_username}</option>`).join('');
+        incSelect.innerHTML = options;
+        recSelect.innerHTML = options;
+      } catch (err) {
+        console.error('Erro ao carregar credenciais:', err);
+      }
+    }
+
+    // Carrega Histórico de Jobs
+    async function loadJobs() {
+      try {
+        const res = await fetch('/api/jobs?limit=50');
+        const jobs = await res.json();
+        const tbody = document.getElementById('jobs-table-body');
+
+        if (jobs.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" class="py-4 text-center text-slate-400">Nenhum job executado ainda.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = jobs.map(j => {
+          const st = statusLabels[j.status] || { label: j.status, class: 'bg-slate-100' };
+          const progressPct = j.total_items > 0 ? Math.round((j.processed_items / j.total_items) * 100) : (j.status === 'completed' ? 100 : 0);
+          return `
+            <tr class="hover:bg-slate-50 cursor-pointer ${activeJobId === j.id ? 'bg-indigo-50/50' : ''}" onclick="selectJob(${j.id})">
+              <td class="py-2.5 px-3 font-mono font-bold text-slate-700">#${j.id}</td>
+              <td class="py-2.5 px-3 font-semibold uppercase text-slate-700">${j.task_type}</td>
+              <td class="py-2.5 px-3 text-slate-600">${j.gov_username}</td>
+              <td class="py-2.5 px-3">
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${st.class}">${st.label}</span>
+              </td>
+              <td class="py-2.5 px-3">
+                <div class="w-24 bg-slate-200 rounded-full h-2 overflow-hidden">
+                  <div class="bg-indigo-600 h-2 rounded-full" style="width: ${progressPct}%"></div>
+                </div>
+                <span class="text-[10px] text-slate-500">${j.processed_items}/${j.total_items}</span>
+              </td>
+              <td class="py-2.5 px-3 text-right">
+                <button class="text-indigo-600 hover:text-indigo-800 font-medium text-xs">Ver Detalhes</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('Erro ao listar jobs:', err);
+      }
+    }
+
+    // Seleciona um Job para Acompanhamento Detalhado
+    async function selectJob(jobId) {
+      activeJobId = jobId;
+      const card = document.getElementById('job-detail-card');
+      card.classList.remove('hidden');
+
+      try {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        const job = await res.json();
+        renderJobDetail(job);
+        cachedItems = job.items || [];
+        renderItemsTable();
+      } catch (err) {
+        console.error('Erro ao carregar detalhes do job:', err);
+      }
+    }
+
+    // Renderiza Cabeçalho e Barra de Progresso do Job
+    function renderJobDetail(job) {
+      document.getElementById('job-id-title').innerText = `Job #${job.id}`;
+      document.getElementById('job-task-badge').innerText = job.task_type;
+      document.getElementById('job-user-subtitle').innerHTML = `Executado por: <b>${job.gov_username}</b>`;
+
+      const st = statusLabels[job.status] || { label: job.status, class: 'bg-slate-100' };
+      const statusBadge = document.getElementById('job-status-badge');
+      statusBadge.className = `text-xs font-semibold px-2.5 py-0.5 rounded-full ${st.class}`;
+      statusBadge.innerText = st.label;
+
+      const dryrunBadge = document.getElementById('job-dryrun-badge');
+      if (job.dry_run) dryrunBadge.classList.remove('hidden');
+      else dryrunBadge.classList.add('hidden');
+
+      document.getElementById('job-current-step').innerHTML = `
+        <i class="fa-solid fa-circle-notch animate-spin text-indigo-600 mr-1.5 ${job.status !== 'processing' ? 'hidden' : ''}"></i>
+        <span>${job.current_step || 'Aguardando'}</span>
+      `;
+
+      const progressPct = job.total_items > 0 ? Math.round((job.processed_items / job.total_items) * 100) : (job.status === 'completed' ? 100 : 0);
+      document.getElementById('job-progress-counter').innerText = `${job.processed_items} / ${job.total_items} (${progressPct}%)`;
+      document.getElementById('job-progress-bar').style.width = `${progressPct}%`;
+
+      document.getElementById('stat-success').innerText = job.success_items;
+      document.getElementById('stat-failed').innerText = job.failed_items;
+      document.getElementById('stat-total').innerText = job.total_items;
+
+      const btnReprocess = document.getElementById('btn-reprocess-failed');
+      if (job.failed_items > 0 && (job.status === 'completed_with_errors' || job.status === 'failed')) {
+        btnReprocess.classList.remove('hidden');
+        btnReprocess.onclick = () => reprocessJob(job.id);
+      } else {
+        btnReprocess.classList.add('hidden');
+      }
+    }
+
+    // Renderiza a Tabela de Itens (RPs)
+    function renderItemsTable() {
+      const tbody = document.getElementById('items-table-body');
+      let items = cachedItems;
+
+      if (currentItemFilter === 'failed') items = items.filter(it => it.status === 'failed');
+      if (currentItemFilter === 'success') items = items.filter(it => it.status === 'incorporated' || it.status === 'received');
+
+      if (items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-slate-400">Nenhum item encontrado com o filtro atual.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = items.map(it => {
+        const st = statusLabels[it.status] || { label: it.status, class: 'bg-slate-100' };
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-2 px-3 font-mono font-medium text-slate-700">${it.item_identifier}</td>
+            <td class="py-2 px-3">
+              <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${st.class}">${st.label}</span>
+            </td>
+            <td class="py-2 px-3 text-slate-600">
+              ${it.error_message ? `<span class="text-rose-600 font-medium">${it.error_message}</span>` : '<span class="text-slate-400">-</span>'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // Reprocessamento de Falhas
+    async function reprocessJob(jobId) {
+      if (!confirm('Deseja iniciar um novo job contendo apenas os itens que falharam?')) return;
+      try {
+        const res = await fetch(`/api/jobs/${jobId}/reprocess`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        if (res.ok) {
+          const newJob = await res.json();
+          selectJob(newJob.id);
+          loadJobs();
+        } else {
+          const err = await res.json();
+          alert(err.detail || 'Falha ao solicitar reprocessamento.');
+        }
+      } catch (err) {
+        alert('Erro ao conectar com a API.');
+      }
+    }
+
+    // Conexão SSE para Tempo Real
+    function setupSSE() {
+      const eventSource = new EventSource('/api/events');
+      eventSource.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          // Se for evento referente ao job ativo na tela, atualiza imediatamente
+          if (activeJobId && data.job_id === activeJobId) {
+            selectJob(activeJobId);
+          }
+          // Atualiza a tabela de histórico caso ocorra mudança
+          loadJobs();
+        } catch (err) {
+          console.error('Erro processando evento SSE:', err);
+        }
+      };
+    }
+
+    // Listeners dos Formulários
+    function setupFormListeners() {
+      // Salvar Credencial
+      document.getElementById('form-credential').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('cred-username').value;
+        const password = document.getElementById('cred-password').value;
+
+        try {
+          const res = await fetch('/api/credentials', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gov_username: username, password: password })
+          });
+          if (res.ok) {
+            alert('Credencial salva com sucesso!');
+            document.getElementById('cred-password').value = '';
+            loadCredentials();
+          } else {
+            const err = await res.json();
+            alert(err.detail || 'Erro ao salvar credencial.');
+          }
+        } catch (err) {
+          alert('Erro na requisição.');
+        }
+      });
+
+      // Submeter Incorporação
+      document.getElementById('form-incorporate').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          gov_username: document.getElementById('inc-user-select').value,
+          task_type: 'incorporar',
+          origem: document.getElementById('inc-origem-select').value,
+          ntermo: document.getElementById('inc-ntermo').value,
+          descricao: document.getElementById('inc-descricao').value,
+          destino: document.getElementById('inc-destino-select').value,
+          rps_input: document.getElementById('inc-rps-input').value,
+          dry_run: document.getElementById('dry-run-toggle').checked
+        };
+
+        try {
+          const res = await fetch('/api/jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            const newJob = await res.json();
+            selectJob(newJob.id);
+            loadJobs();
+          } else {
+            const err = await res.json();
+            alert(err.detail || 'Erro ao criar job.');
+          }
+        } catch (err) {
+          alert('Erro de conexão.');
+        }
+      });
+
+      // Submeter Recebimento
+      document.getElementById('form-receive').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          gov_username: document.getElementById('rec-user-select').value,
+          task_type: 'receber',
+          dry_run: document.getElementById('dry-run-toggle').checked
+        };
+
+        try {
+          const res = await fetch('/api/jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            const newJob = await res.json();
+            selectJob(newJob.id);
+            loadJobs();
+          } else {
+            const err = await res.json();
+            alert(err.detail || 'Erro ao criar job de recebimento.');
+          }
+        } catch (err) {
+          alert('Erro de conexão.');
+        }
+      });
+
+      // Botão Atualizar Histórico
+      document.getElementById('btn-refresh-history').addEventListener('click', loadJobs);
+
+      // Filtros de Itens
+      document.querySelectorAll('.filter-item-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          document.querySelectorAll('.filter-item-btn').forEach(b => {
+            b.classList.remove('bg-indigo-50', 'text-indigo-700', 'font-medium');
+            b.classList.add('text-slate-500');
+          });
+          e.target.classList.add('bg-indigo-50', 'text-indigo-700', 'font-medium');
+          e.target.classList.remove('text-slate-500');
+          currentItemFilter = e.target.dataset.filter;
+          renderItemsTable();
+        });
+      });
+    }
+  </script>
+</body>
+</html>
+"""
+    return HTMLResponse(content=html_content)

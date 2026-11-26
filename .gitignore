@@ -22,6 +22,7 @@ dist/
 
 # Arquivos de log gerados pelo robô
 relatório.log
+data/
 
 # Logs do Playwright (se gerados automaticamente)
 # Playwright por padrão baixa browsers para um diretório global ou de cache,

@@ -1,111 +1,96 @@
-# 🤖 Robô Patrimônio SispatWeb
+# 🤖 Robô Patrimônio SispatWeb (Arquitetura Web Desacoplada)
 
-Este projeto Python é um robô de automação web desenvolvido para interagir com o sistema SispatWeb, otimizando tarefas repetitivas como a incorporação e o recebimento de termos de patrimônio. A automação é realizada utilizando a biblioteca Playwright, e a interface gráfica é construída com PySide6 para uma experiência de usuário responsiva. Dados como órgãos e unidades de localização são gerenciados via SQLite.
+Aplicação web desacoplada para automação de tarefas repetitivas no **SispatWeb** (Governo do Estado do Pará) com login via **Governo Digital**. 
 
-## ✨ Funcionalidades
-
-- **Login Automatizado:** Acessa o Governo Digital e navega até o SispatWeb.
-- **Incorporação de Patrimônios:**
-  - Permite filtrar bens por órgão de origem, número do termo e descrição.
-  - Adiciona múltiplos números de RP (Registro de Patrimônio) via entrada manual, sequência (`100:105`), ou lista separada por vírgulas/quebra de linha.
-  - Automatiza o processo de incorporação dos bens listados a um destino específico.
-- **Recebimento de Termos:**
-  - Automatiza o recebimento de termos de empréstimo/transferência/manutenção que estão "distribuídos não recebidos".
-  - Configura a data de recebimento para o dia atual automaticamente.
-- **Interface Gráfica (GUI):** Desenvolvida com PySide6 para facilitar a interação e exibir o log das operações em tempo real. As tarefas de automação rodam em segundo plano para manter a interface responsiva.
-- **Gerenciamento de Dados:** Utiliza um banco de dados SQLite para armazenar as listas de Órgãos de Origem e Unidades de Localização.
-- **Segurança:** Credenciais são armazenadas em um arquivo `.env`, não rastreado pelo controle de versão.
-
-## 🚀 Tecnologias Utilizadas
-
-- **Python**
-- **Playwright:** Para automação web.
-- **PySide6:** Para a construção da interface gráfica do usuário (GUI).
-- **SQLite:** Para gerenciamento de dados persistentes.
-- **python-dotenv:** Para carregamento seguro de variáveis de ambiente.
-
-## ⚙️ Configuração e Instalação
-
-Siga os passos abaixo para configurar e executar o projeto em sua máquina:
-
-### Pré-requisitos
-
-Certifique-se de ter o Python instalado.
-
-### 1. Clonar o Repositório (ou baixar o código)
-
-```bash
-git clone https://github.com/yagowill/robo-patrimonio
-cd robo-patrimonio
-```
-
-(Se você baixou um ZIP, descompacte-o e navegue até a pasta raiz.)
-
-### 2. Criar e Ativar o Ambiente Virtual
-
-É altamente recomendado usar um ambiente virtual para gerenciar as dependências do projeto.
-
-```bash
-python -m venv venv
-# No Windows
-.\venv\Scripts\activate
-# No macOS/Linux
-source venv/bin/activate
-```
-
-### 3. Instalar as Dependências
-
-Com o ambiente virtual ativado, instale as bibliotecas Python necessárias:
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Instalar os Browsers do Playwright
-
-O Playwright precisa dos executáveis dos navegadores.
-
-```bash
-playwright install
-```
-
-### 5. Configurar as Credenciais (.env)
-
-Crie um arquivo chamado `.env` na **raiz do projeto** (no mesmo diretório deste `README.md`). Adicione suas credenciais do SispatWeb neste arquivo:
-
-```text
-GOVERNO_DIGITAL_USUARIO=seu_usuario_aqui
-GOVERNO_DIGITAL_SENHA=sua_senha_aqui
-```
-
-**Importante:** Substitua `seu_usuario_aqui` e `sua_senha_aqui` pelas suas credenciais reais. Nunca compartilhe este arquivo! Ele já está configurado para ser ignorado pelo Git.
-
-## ▶️ Como Executar
-
-Com todas as configurações feitas, você pode iniciar a interface gráfica do robô:
-
-```bash
-python main.py
-```
-
-A interface gráfica será aberta, permitindo que você preencha os detalhes e inicie as tarefas de automação.
-
-## ⚠️ Observações e Solução de Problemas
-
-- **Log de Operações:** A interface gráfica possui uma área de log que exibe o progresso e quaisquer mensagens de erro durante a automação. Para logs detalhados, um arquivo `relatório.log` também é gerado na raiz do projeto.
-- **TimeoutError / Elemento Não Encontrado:** O SispatWeb é um sistema dinâmico. Se a automação travar em um `TimeoutError` (indicando que um elemento não foi encontrado), isso pode ser devido a:
-- Alterações na estrutura HTML da página (seletor desatualizado).
-- Atrasos na rede ou no carregamento do JavaScript.
-- Problemas específicos do ambiente.
-    Para depurar, altere `headless=True` para `headless=False` na função `start_browser()` em `src/sispat.py`. Isso fará o navegador ficar visível, permitindo que você observe o que está acontecendo e inspecione os elementos problemáticos com as ferramentas de desenvolvedor (F12).
-- **"Target page, context or browser has been closed"**: Este erro geralmente ocorre como uma consequência de um erro anterior (como um timeout não tratado) que leva o navegador a um estado inválido ou a ser fechado prematuramente. Corrigir o erro subjacente (geralmente um seletor ou espera) resolverá isso.
-
-## 🤝 Contribuição
-
-Contribuições são bem-vindas! Se você encontrar um bug ou tiver uma ideia de melhoria, sinta-se à vontade para abrir uma issue ou enviar um pull request.
-
-## 📄 Licença
-
-Este projeto é de código aberto e está disponível sob a licença [MIT License](https://opensource.org/licenses/MIT).
+Substitui a antiga interface desktop acoplada com tela de logs por uma **arquitetura moderna orientada a eventos**, **painel web com progresso visual e estados por item em tempo real (SSE)**, **armazenamento seguro de credenciais por usuário (AES-GCM)** e **controle de concorrência com sessão única por conta do Governo Digital**.
 
 ---
+
+## 🎯 Principais Características e Regras de Domínio
+
+1. **Controle Estrito de Sessão Única por Conta:**
+   - O Governo Digital permite apenas **1 sessão ativa por usuário**.
+   - O sistema gerencia uma fila serializada por conta: se a mesma conta submeter múltiplos jobs, o segundo aguarda no status `Na fila (aguardando liberação da sessão do Governo Digital)`, enquanto contas diferentes rodam concorrentemente.
+2. **Credenciais Criptografadas por Usuário:**
+   - Credenciais do Governo Digital são armazenadas criptografadas em repouso com chave mestra externa (`MASTER_ENCRYPTION_KEY`), sem depender de um único `.env` global para múltiplos usuários.
+3. **UX Orientada a Estados (Sem Tela de Logs Brutos na UI):**
+   - **Status do Job:** `Na fila`, `Em processamento` (com barra de progresso visual `processados/total` e etapa atual), `Concluído`, `Concluído com falhas` e `Falhou`.
+   - **Status por Item (RP / Termo):** Tabela interativa com badges de estado (`Pendente`, `Incorporado`, `Recebido`, `Falhou`) e mensagem amigável e objetiva quando falha (ex: *"RP não encontrado no filtro"*, *"Descrição divergente"*).
+   - **Reprocessamento Seletivo:** Botão para reprocessar apenas os itens com falha do job anterior.
+   - **Observabilidade Interna:** Evidências técnicas (captura de tela + snapshot HTML) salvas em disco no servidor apenas para diagnóstico de suporte.
+4. **Modo Simulação (`dry_run`):**
+   - Permite simular a automação completa parando antes da confirmação destrutiva final.
+5. **Automação Desacoplada & Testes Sem Homologação:**
+   - Suíte de 22 testes automatizados cobrindo regras unitárias, seletores Playwright via fixtures HTML locais e testes de integração de API/Fila com `MockAutomationClient`.
+
+---
+
+## 🏗️ Estrutura do Projeto
+
+```
+robo-patrimonio/
+├── src/
+│   ├── core/                  # Regras puras de domínio
+│   │   ├── config.py          # Configurações globais e caminhos
+│   │   ├── crypto.py          # Criptografia Fernet/AES de credenciais em repouso
+│   │   ├── enums.py           # JobStatus, ItemStatus, TaskType
+│   │   ├── errors.py          # Exceções e mapeamento de mensagens amigáveis
+│   │   └── rp_parser.py       # Parser de RPs (intervalos, vírgulas, quebras de linha)
+│   ├── db/                    # Persistência e modelos SQLAlchemy
+│   │   ├── models.py          # Tabelas: AppUser, UserCredential, AutomationJob, JobItem, JobEvidence, Orgao, UnidadeLocalizacao
+│   │   └── session.py         # Configuração de sessões de banco
+│   ├── automation/            # Camada Playwright isolada
+│   │   ├── locators.py        # Centralização dos seletores CSS/XPath
+│   │   ├── client.py          # AutomationClient (headless=True, dry_run, captura de evidências)
+│   │   └── mock_client.py     # MockAutomationClient determinístico para testes
+│   ├── orchestration/         # Fila e gerenciador de concorrência
+│   │   ├── lock.py            # UserSessionLockManager (sessão única por conta)
+│   │   ├── events.py          # JobEventBus (Pub/Sub para SSE)
+│   │   ├── job_runner.py      # Ciclo de vida de execução do job e itens
+│   │   └── queue.py           # Fila em background e pool de workers
+│   └── api/                   # Camada Web FastAPI
+│       ├── main.py            # FastAPI app, CORS, ciclo de vida e Dashboard SPA embutido
+│       ├── schemas.py         # Schemas Pydantic DTOs
+│       └── routes/            # Endpoints: /api/jobs, /api/credentials, /api/catalog, /api/events
+├── tests/
+│   ├── conftest.py            # Fixtures de banco em memória e TestClient FastAPI
+│   ├── fixtures/              # Snapshots HTML simulados do SispatWeb
+│   ├── unit/                  # Testes de parser de RPs, criptografia, erros e lock
+│   ├── automation/            # Testes com fixtures HTML locais e seletores
+│   └── integration/           # Testes de fluxo de API, fila e reprocessamento
+├── pytest.ini                 # Configuração da suíte pytest
+└── requirements.txt           # Dependências do projeto
+```
+
+---
+
+## 🚀 Como Executar
+
+### 1. Criar e ativar o ambiente virtual
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+playwright install chromium
+```
+
+### 2. Iniciar o servidor da Aplicação Web
+
+```bash
+uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Acesse no navegador:
+- **Painel Web (Dashboard Interativo):** [http://localhost:8000](http://localhost:8000)
+- **Documentação Interativa Swagger:** [http://localhost:8000/docs](http://localhost:8000/docs)
+
+---
+
+## 🧪 Como Executar a Suíte de Testes
+
+Os testes rodam sem necessidade de acesso à internet nem ao SispatWeb de produção:
+
+```bash
+pytest -v
+```

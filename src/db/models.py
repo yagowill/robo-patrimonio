@@ -30,16 +30,49 @@ class UnidadeLocalizacao(Base):
 
 
 class AppUser(Base):
-    """Usuário da aplicação web."""
+    """Usuário da aplicação web (identidade independente da conta do Governo Digital)."""
     __tablename__ = "app_users"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(100), unique=True, nullable=False, index=True)
     name = Column(String(255), nullable=True)
+    password_hash = Column(Text, nullable=True)  # Hash da senha web (Argon2)
+    is_admin = Column(Boolean, default=False, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     credentials = relationship("UserCredential", back_populates="user", cascade="all, delete-orphan")
     jobs = relationship("AutomationJob", back_populates="user", cascade="all, delete-orphan")
+    sessions = relationship("AuthSession", back_populates="user", cascade="all, delete-orphan")
+
+
+class AuthSession(Base):
+    """Sessão autenticada do usuário web (token armazenado apenas como hash)."""
+    __tablename__ = "auth_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("app_users.id"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    revoked = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    user = relationship("AppUser", back_populates="sessions")
+
+
+class InviteToken(Base):
+    """Convite gerado pelo admin para auto-cadastro de novos usuários web."""
+    __tablename__ = "invite_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    created_by_admin_id = Column(Integer, ForeignKey("app_users.id"), nullable=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    max_uses = Column(Integer, default=1, nullable=False)
+    uses_count = Column(Integer, default=0, nullable=False)
+    revoked = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class UserCredential(Base):

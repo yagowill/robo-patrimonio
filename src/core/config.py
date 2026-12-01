@@ -20,6 +20,24 @@ DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH}")
 # Chave mestra para criptografia de credenciais
 MASTER_ENCRYPTION_KEY = os.getenv("MASTER_ENCRYPTION_KEY", "robo_patrimonio_default_dev_master_key_2026")
 
+# Autenticação web (usuário administrador inicial e sessões)
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "sispat_session")
+SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "8"))
+SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "false").lower() in ("true", "1", "yes")
+INVITE_TTL_HOURS = int(os.getenv("INVITE_TTL_HOURS", "72"))
+
+# Origens permitidas para CORS (separadas por vírgula)
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:8000,http://127.0.0.1:8000"
+    ).split(",")
+    if origin.strip()
+]
+
 # Configurações do Playwright
 PLAYWRIGHT_HEADLESS = os.getenv("PLAYWRIGHT_HEADLESS", "true").lower() in ("true", "1", "yes")
 PLAYWRIGHT_DEFAULT_TIMEOUT_MS = int(os.getenv("PLAYWRIGHT_DEFAULT_TIMEOUT_MS", "30000"))

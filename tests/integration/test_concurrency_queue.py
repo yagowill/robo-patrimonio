@@ -7,9 +7,9 @@ from src.core.enums import JobStatus
 from src.orchestration.lock import session_lock_manager
 
 
-def test_sequential_execution_for_same_user_account(client):
+def test_sequential_execution_for_same_user_account(auth_client):
     # Cadastra credencial
-    client.post("/api/credentials", json={
+    auth_client.post("/api/credentials", json={
         "gov_username": "maria.concorrente",
         "password": "senha"
     })
@@ -18,8 +18,7 @@ def test_sequential_execution_for_same_user_account(client):
     session_lock_manager.acquire("maria.concorrente", job_id=9999)
 
     # Dispara Job enquanto a conta está bloqueada externamente
-    res = client.post("/api/jobs", json={
-        "gov_username": "maria.concorrente",
+    res = auth_client.post("/api/jobs", json={
         "task_type": "incorporar",
         "origem": "SECRETARIA DE ESTADO DE EDUCACAO",
         "ntermo": "01",
@@ -32,7 +31,7 @@ def test_sequential_execution_for_same_user_account(client):
 
     # Verifica que o Job fica no status QUEUED aguardando liberação
     time.sleep(0.2)
-    job_res = client.get(f"/api/jobs/{job_id}").json()
+    job_res = auth_client.get(f"/api/jobs/{job_id}").json()
     assert job_res["status"] == JobStatus.QUEUED.value
     assert "aguardando liberação" in job_res["current_step"].lower()
 
@@ -41,7 +40,7 @@ def test_sequential_execution_for_same_user_account(client):
 
     # O worker deve adquirir a sessão e concluir o job
     for _ in range(50):
-        current_job = client.get(f"/api/jobs/{job_id}").json()
+        current_job = auth_client.get(f"/api/jobs/{job_id}").json()
         if current_job["status"] == JobStatus.COMPLETED.value:
             break
         time.sleep(0.1)

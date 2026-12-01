@@ -8,16 +8,19 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
+from src.core.config import CORS_ORIGINS
 from src.db.session import init_db
 from src.orchestration.queue import job_queue
-from src.api.routes import jobs, credentials, catalog, events
+from src.api.auth import bootstrap_admin
+from src.api.routes import jobs, credentials, catalog, events, auth, admin
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Ciclo de vida da aplicação: inicializa banco e fila na subida e para na descida."""
-    # Inicializa banco de dados
+    # Inicializa banco de dados e cria o admin inicial
     init_db()
+    bootstrap_admin()
     # Inicia a fila de execução em background
     job_queue.start()
     yield
@@ -35,7 +38,7 @@ app = FastAPI(
 # Configuração de CORS para permitir acessos locais e de rede interna
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -46,6 +49,8 @@ app.include_router(jobs.router)
 app.include_router(credentials.router)
 app.include_router(catalog.router)
 app.include_router(events.router)
+app.include_router(auth.router)
+app.include_router(admin.router)
 
 
 @app.get("/health", tags=["Health"])
@@ -100,14 +105,72 @@ def serve_web_ui():
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
           <span>Tempo Real Ativo</span>
         </span>
+        <span id="user-indicator" class="hidden items-center space-x-2 text-xs bg-indigo-800 px-3 py-1 rounded-full text-indigo-200">
+          <i class="fa-solid fa-user"></i>
+          <span id="user-name"></span>
+        </span>
       </div>
     </div>
   </header>
 
-  <main class="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <!-- Painel de Autenticação -->
+  <div id="auth-panel" class="max-w-md mx-auto mt-10 hidden">
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-4">
+      <div class="flex items-center space-x-2 text-indigo-700">
+        <i class="fa-solid fa-shield-halved text-xl"></i>
+        <h2 id="auth-title" class="text-lg font-bold">Acessar Painel</h2>
+      </div>
+      <p id="auth-hint" class="text-xs text-slate-500">Use seu usuário web. A credencial do Governo Digital pode ser cadastrada depois.</p>
+
+      <div id="auth-login-form" class="space-y-3">
+        <input type="text" id="auth-username" placeholder="Usuário web" class="w-full text-sm px-3 py-2 border rounded-lg outline-none">
+        <input type="password" id="auth-password" placeholder="Senha web" class="w-full text-sm px-3 py-2 border rounded-lg outline-none">
+        <button id="btn-login" class="w-full bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold py-2.5 rounded-lg">
+          Entrar
+        </button>
+        <button id="btn-show-register" class="w-full text-xs text-indigo-600 hover:text-indigo-800 font-medium">
+          Tenho um convite / Cadastrar usuário
+        </button>
+      </div>
+
+      <div id="auth-register-form" class="space-y-3 hidden">
+        <input type="text" id="auth-invite-token" placeholder="Token do convite" class="w-full text-sm px-3 py-2 border rounded-lg outline-none">
+        <input type="text" id="reg-username" placeholder="Usuário web" class="w-full text-sm px-3 py-2 border rounded-lg outline-none">
+        <input type="text" id="reg-name" placeholder="Nome (opcional)" class="w-full text-sm px-3 py-2 border rounded-lg outline-none">
+        <input type="password" id="reg-password" placeholder="Senha web" class="w-full text-sm px-3 py-2 border rounded-lg outline-none">
+        <button id="btn-register" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold py-2.5 rounded-lg">
+          Cadastrar com convite
+        </button>
+        <button id="btn-show-login" class="w-full text-xs text-indigo-600 hover:text-indigo-800 font-medium">
+          Já tenho usuário / Voltar ao login
+        </button>
+      </div>
+
+      <div id="admin-invite-area" class="hidden border-t border-slate-200 pt-4 space-y-3">
+        <h3 class="text-sm font-semibold text-slate-700 flex items-center space-x-2">
+          <i class="fa-solid fa-user-shield text-indigo-600"></i>
+          <span>Administração - Convites</span>
+        </h3>
+        <button id="btn-create-invite" class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-2 rounded-lg">
+          Gerar novo convite
+        </button>
+        <div id="invite-result" class="hidden text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-lg break-all"></div>
+      </div>
+
+      <div id="auth-error" class="hidden text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-lg"></div>
+    </div>
+  </div>
+
+  <main id="dashboard" class="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 hidden">
     <!-- Coluna Esquerda: Formulários de Ação e Credenciais (4 cols) -->
     <div class="lg:col-span-5 space-y-6">
-      
+
+      <!-- Aviso quando não houver credencial cadastrada -->
+      <div id="credential-warning" class="hidden bg-amber-50 border border-amber-200 text-amber-800 text-xs px-4 py-3 rounded-lg">
+        <i class="fa-solid fa-circle-info mr-1"></i>
+        Para iniciar as tarefas, cadastre sua credencial do Governo Digital no formulário abaixo.
+      </div>
+
       <!-- Card: Credencial GovDigital -->
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
         <h2 class="text-base font-semibold text-slate-800 flex items-center justify-between">
@@ -403,6 +466,7 @@ def serve_web_ui():
     let cachedItems = [];
     let cachedSpreadsheetItems = [];
     let currentItemFilter = 'all';
+    let currentUser = null;
 
     // Status Map para Badges Amigáveis
     const statusLabels = {
@@ -416,21 +480,204 @@ def serve_web_ui():
       received: { label: 'Recebido', class: 'badge-received' }
     };
 
-    // Inicialização
-    document.addEventListener('DOMContentLoaded', () => {
+    // Inicialização: exige sessão web antes de carregar o painel
+    document.addEventListener('DOMContentLoaded', async () => {
+      setupLogoutButton();
+      setupAuthListeners();
+      const authenticated = await refreshCurrentUser();
+      if (authenticated) {
+        enterDashboard();
+      } else {
+        showAuthPanel();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && currentUser) {
+        refreshCurrentUser().then(ok => {
+          if (!ok) showAuthPanel('Sua sessão expirou. Entre novamente.');
+        });
+      }
+    });
+
+    // Botão de logout disponível sempre que houver usuário autenticado
+    function setupLogoutButton() {
+      const topbar = document.querySelector('header .max-w-7xl');
+      if (!topbar || document.getElementById('btn-logout')) return;
+      const btn = document.createElement('button');
+      btn.id = 'btn-logout';
+      btn.className = 'hidden text-xs bg-indigo-800 hover:bg-indigo-900 px-3 py-1 rounded-lg';
+      btn.innerHTML = '<i class="fa-solid fa-right-from-bracket mr-1"></i>Sair';
+      btn.addEventListener('click', async () => {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+        if (window.activeEventSource) window.activeEventSource.close();
+        currentUser = null;
+        btn.classList.add('hidden');
+        showAuthPanel();
+      });
+      topbar.appendChild(btn);
+    }
+
+    async function apiFetch(url, options = {}) {
+      const res = await fetch(url, { credentials: 'same-origin', ...options });
+      if (res.status === 401) {
+        currentUser = null;
+        showAuthPanel('Sua sessão expirou. Entre novamente.');
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+
+    async function refreshCurrentUser() {
+      try {
+        const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+        if (!res.ok) return false;
+        currentUser = await res.json();
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    function showAuthPanel(message = '') {
+      document.getElementById('dashboard').classList.add('hidden');
+      document.getElementById('auth-panel').classList.remove('hidden');
+      document.getElementById('sse-indicator').classList.add('hidden');
+      document.getElementById('user-indicator').classList.add('hidden');
+      const logoutBtn = document.getElementById('btn-logout');
+      if (logoutBtn) logoutBtn.classList.add('hidden');
+      if (window.activeEventSource) {
+        window.activeEventSource.close();
+        window.activeEventSource = null;
+      }
+      const errorBox = document.getElementById('auth-error');
+      if (message) {
+        errorBox.textContent = message;
+        errorBox.classList.remove('hidden');
+      } else {
+        errorBox.classList.add('hidden');
+      }
+    }
+
+    function enterDashboard() {
+      document.getElementById('auth-panel').classList.add('hidden');
+      document.getElementById('dashboard').classList.remove('hidden');
+      document.getElementById('sse-indicator').classList.remove('hidden');
+      const userIndicator = document.getElementById('user-indicator');
+      userIndicator.classList.remove('hidden');
+      userIndicator.classList.add('flex');
+      document.getElementById('user-name').innerText = currentUser.name || currentUser.username;
+      const logoutBtn = document.getElementById('btn-logout');
+      if (logoutBtn) logoutBtn.classList.remove('hidden');
+      document.getElementById('admin-invite-area').classList.toggle('hidden', !currentUser.is_admin);
+
       loadCredentials();
       loadCatalog();
       loadJobs();
       setupSSE();
       setupFormListeners();
-    });
+      loadAdminInvites();
+    }
+
+    // Carrega convites existentes para o administrador
+    async function loadAdminInvites() {
+      if (!currentUser || !currentUser.is_admin) return;
+      // O histórico de convites pode ser consultado no painel administrativo futuro.
+    }
+
+    function setupAuthListeners() {
+      document.getElementById('btn-show-register').addEventListener('click', () => {
+        document.getElementById('auth-login-form').classList.add('hidden');
+        document.getElementById('auth-register-form').classList.remove('hidden');
+      });
+      document.getElementById('btn-show-login').addEventListener('click', () => {
+        document.getElementById('auth-register-form').classList.add('hidden');
+        document.getElementById('auth-login-form').classList.remove('hidden');
+      });
+
+      document.getElementById('btn-login').addEventListener('click', async () => {
+        const errorBox = document.getElementById('auth-error');
+        errorBox.classList.add('hidden');
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              username: document.getElementById('auth-username').value,
+              password: document.getElementById('auth-password').value
+            })
+          });
+          if (!res.ok) {
+            const err = await res.json();
+            errorBox.textContent = err.detail || 'Falha no login.';
+            errorBox.classList.remove('hidden');
+            return;
+          }
+          if (await refreshCurrentUser()) enterDashboard();
+        } catch (err) {
+          errorBox.textContent = 'Erro ao conectar com a API.';
+          errorBox.classList.remove('hidden');
+        }
+      });
+
+      document.getElementById('btn-register').addEventListener('click', async () => {
+        const errorBox = document.getElementById('auth-error');
+        errorBox.classList.add('hidden');
+        try {
+          const res = await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              token: document.getElementById('auth-invite-token').value,
+              username: document.getElementById('reg-username').value,
+              password: document.getElementById('reg-password').value,
+              name: document.getElementById('reg-name').value || undefined
+            })
+          });
+          if (!res.ok) {
+            const err = await res.json();
+            errorBox.textContent = err.detail || 'Falha no cadastro.';
+            errorBox.classList.remove('hidden');
+            return;
+          }
+          document.getElementById('auth-register-form').classList.add('hidden');
+          document.getElementById('auth-login-form').classList.remove('hidden');
+          document.getElementById('auth-username').value = document.getElementById('reg-username').value;
+          document.getElementById('auth-password').value = '';
+          errorBox.textContent = 'Usuário criado. Informe a senha para entrar.';
+          errorBox.classList.remove('hidden');
+        } catch (err) {
+          errorBox.textContent = 'Erro ao conectar com a API.';
+          errorBox.classList.remove('hidden');
+        }
+      });
+
+      document.getElementById('btn-create-invite').addEventListener('click', async () => {
+        const box = document.getElementById('invite-result');
+        try {
+          const res = await apiFetch('/api/admin/invites', { method: 'POST' });
+          if (!res.ok) {
+            const err = await res.json();
+            alert(err.detail || 'Falha ao gerar convite.');
+            return;
+          }
+          const invite = await res.json();
+          box.innerHTML = `<b>Token do convite (copie agora):</b><br><span class="font-mono">${invite.token}</span>`;
+          box.classList.remove('hidden');
+        } catch (err) {
+          if (err.message !== 'Unauthorized') alert('Erro ao gerar convite.');
+        }
+      });
+    }
 
     // Carrega Órgãos e Unidades de Destino
     async function loadCatalog() {
       try {
         const [orgRes, unRes] = await Promise.all([
-          fetch('/api/catalog/orgaos'),
-          fetch('/api/catalog/unidades')
+          apiFetch('/api/catalog/orgaos'),
+          apiFetch('/api/catalog/unidades')
         ]);
         const orgaos = await orgRes.json();
         const unidades = await unRes.json();
@@ -464,33 +711,36 @@ def serve_web_ui():
     // Carrega Contas / Credenciais cadastradas
     async function loadCredentials() {
       try {
-        const res = await fetch('/api/credentials');
+        const res = await apiFetch('/api/credentials');
         const creds = await res.json();
         const incSelect = document.getElementById('inc-user-select');
         const recSelect = document.getElementById('rec-user-select');
         const sheetSelect = document.getElementById('sheet-user-select');
 
+        const warning = document.getElementById('credential-warning');
         if (creds.length === 0) {
-          const msg = '<option value="">Cadastre uma credencial acima primeiro</option>';
+          const msg = '<option value="">Cadastre sua credencial do Governo Digital primeiro</option>';
           incSelect.innerHTML = msg;
           recSelect.innerHTML = msg;
           sheetSelect.innerHTML = msg;
+          warning.classList.remove('hidden');
           return;
         }
+        warning.classList.add('hidden');
 
         const options = creds.map(c => `<option value="${c.gov_username}">${c.gov_username}</option>`).join('');
         incSelect.innerHTML = options;
         recSelect.innerHTML = options;
         sheetSelect.innerHTML = options;
       } catch (err) {
-        console.error('Erro ao carregar credenciais:', err);
+        if (err.message !== 'Unauthorized') console.error('Erro ao carregar credenciais:', err);
       }
     }
 
     // Carrega Histórico de Jobs
     async function loadJobs() {
       try {
-        const res = await fetch('/api/jobs?limit=50');
+        const res = await apiFetch('/api/jobs?limit=50');
         const jobs = await res.json();
         const tbody = document.getElementById('jobs-table-body');
 
@@ -534,7 +784,7 @@ def serve_web_ui():
       card.classList.remove('hidden');
 
       try {
-        const res = await fetch(`/api/jobs/${jobId}`);
+        const res = await apiFetch(`/api/jobs/${jobId}`);
         const job = await res.json();
         renderJobDetail(job);
         cachedItems = job.items || [];
@@ -615,7 +865,7 @@ def serve_web_ui():
     async function reprocessJob(jobId) {
       if (!confirm('Deseja iniciar um novo job contendo apenas os itens que falharam?')) return;
       try {
-        const res = await fetch(`/api/jobs/${jobId}/reprocess`, {
+        const res = await apiFetch(`/api/jobs/${jobId}/reprocess`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({})
@@ -635,7 +885,12 @@ def serve_web_ui():
 
     // Conexão SSE para Tempo Real
     function setupSSE() {
+      if (window.activeEventSource) window.activeEventSource.close();
       const eventSource = new EventSource('/api/events');
+      window.activeEventSource = eventSource;
+      eventSource.onerror = () => {
+        if (currentUser === null) eventSource.close();
+      };
       eventSource.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data);
@@ -653,14 +908,17 @@ def serve_web_ui():
 
     // Listeners dos Formulários
     function setupFormListeners() {
-      // Salvar Credencial
+      if (window.formsConfigured) return;
+      window.formsConfigured = true;
+
+      // Salvar Credencial (somente a do próprio usuário)
       document.getElementById('form-credential').addEventListener('submit', async (e) => {
         e.preventDefault();
         const username = document.getElementById('cred-username').value;
         const password = document.getElementById('cred-password').value;
 
         try {
-          const res = await fetch('/api/credentials', {
+          const res = await apiFetch('/api/credentials', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ gov_username: username, password: password })
@@ -674,7 +932,7 @@ def serve_web_ui():
             alert(err.detail || 'Erro ao salvar credencial.');
           }
         } catch (err) {
-          alert('Erro na requisição.');
+          if (err.message !== 'Unauthorized') alert('Erro na requisição.');
         }
       });
 
@@ -694,7 +952,7 @@ def serve_web_ui():
         formData.append('file', file);
 
         try {
-          const res = await fetch('/api/jobs/parse-spreadsheet', { method: 'POST', body: formData });
+          const res = await apiFetch('/api/jobs/parse-spreadsheet', { method: 'POST', body: formData });
           if (!res.ok) {
             const err = await res.json();
             alert(err.detail || 'Falha ao ler planilha.');
@@ -726,7 +984,6 @@ def serve_web_ui():
         if (cachedSpreadsheetItems.length === 0) return;
 
         const payload = {
-          gov_username: document.getElementById('sheet-user-select').value,
           task_type: 'incorporar',
           items: cachedSpreadsheetItems,
           origem: document.getElementById('inc-origem-select').value,
@@ -736,7 +993,7 @@ def serve_web_ui():
         };
 
         try {
-          const res = await fetch('/api/jobs/batch', {
+          const res = await apiFetch('/api/jobs/batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
@@ -758,7 +1015,6 @@ def serve_web_ui():
       document.getElementById('form-incorporate').addEventListener('submit', async (e) => {
         e.preventDefault();
         const payload = {
-          gov_username: document.getElementById('inc-user-select').value,
           task_type: 'incorporar',
           origem: document.getElementById('inc-origem-select').value,
           ntermo: document.getElementById('inc-ntermo').value,
@@ -769,7 +1025,7 @@ def serve_web_ui():
         };
 
         try {
-          const res = await fetch('/api/jobs', {
+          const res = await apiFetch('/api/jobs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
@@ -791,13 +1047,12 @@ def serve_web_ui():
       document.getElementById('form-receive').addEventListener('submit', async (e) => {
         e.preventDefault();
         const payload = {
-          gov_username: document.getElementById('rec-user-select').value,
           task_type: 'receber',
           dry_run: document.getElementById('dry-run-toggle').checked
         };
 
         try {
-          const res = await fetch('/api/jobs', {
+          const res = await apiFetch('/api/jobs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)

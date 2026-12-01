@@ -1,5 +1,5 @@
 """
-Configuração global do Pytest com fixtures de banco em memória e TestClient FastAPI.
+Configuração global do Pytest com fixtures de banco em memória, usuários web e TestClient FastAPI.
 """
 
 import os
@@ -11,10 +11,14 @@ from fastapi.testclient import TestClient
 
 # Força chave mestra de teste
 os.environ["MASTER_ENCRYPTION_KEY"] = "test_master_encryption_key_32bytes_long!"
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "admin123"
 
 import src.db.session as db_session_module
 from src.db.models import Base, Orgao, UnidadeLocalizacao
 from src.api.main import app
+from src.api.auth import bootstrap_admin, hash_password
+from src.db.models import AppUser
 from src.orchestration.lock import session_lock_manager
 from src.orchestration.queue import job_queue
 from src.automation.mock_client import MockAutomationClient
@@ -52,6 +56,31 @@ def db_session(test_engine, monkeypatch):
         UnidadeLocalizacao(nome="UNIDADE DE PATRIMONIO"),
         UnidadeLocalizacao(nome="ALMOXARIFADO CENTRAL")
     ])
+
+    # Usuário administrador e usuário comum para os testes de autenticação
+    session.add_all([
+        AppUser(
+            username="admin",
+            name="Administrador",
+            password_hash=hash_password("admin123"),
+            is_admin=True,
+            is_active=True,
+        ),
+        AppUser(
+            username="usuario1",
+            name="Usuário Um",
+            password_hash=hash_password("senha123"),
+            is_admin=False,
+            is_active=True,
+        ),
+        AppUser(
+            username="usuario2",
+            name="Usuário Dois",
+            password_hash=hash_password("senha123"),
+            is_admin=False,
+            is_active=True,
+        ),
+    ])
     session.commit()
 
     yield session
@@ -85,3 +114,37 @@ def client(db_session):
     job_queue.stop(wait=True)
     session_lock_manager.reset_all()
     app.dependency_overrides.clear()
+
+
+def login(client, username: str, password: str):
+    """Helper para autenticar um usuário no TestClient."""
+    res = client.post("/api/auth/login", json={
+        "username": username,
+        "password": password,
+    })
+    assert res.status_code == 200, res.text
+    return res
+
+
+@pytest.fixture
+def auth_client(client):
+    """Cliente autenticado como usuário comum (usuario1), com cookie isolado."""
+    test_client = TestClient(app)
+    login(test_client, "usuario1", "senha123")
+    return test_client
+
+
+@pytest.fixture
+def admin_client(client):
+    """Cliente autenticado como administrador, com cookie isolado."""
+    test_client = TestClient(app)
+    login(test_client, "admin", "admin123")
+    return test_client
+
+
+@pytest.fixture
+def second_user_client(client):
+    """Segundo cliente autenticado, com cookie isolado para testes de isolamento."""
+    test_client = TestClient(app)
+    login(test_client, "usuario2", "senha123")
+    return test_client

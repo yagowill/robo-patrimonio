@@ -8,6 +8,48 @@ from pydantic import BaseModel, Field, ConfigDict
 from src.core.enums import JobStatus, ItemStatus, TaskType
 
 
+# Autenticação web
+class RegisterRequest(BaseModel):
+    token: str = Field(..., description="Token de convite gerado pelo administrador")
+    username: str = Field(..., min_length=3, max_length=100, description="Usuário web")
+    password: str = Field(..., min_length=6, description="Senha web")
+    name: Optional[str] = Field(None, description="Nome amigável")
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    name: Optional[str]
+    is_admin: bool
+    is_active: bool
+    created_at: datetime
+
+
+class InviteCreate(BaseModel):
+    expires_in_hours: Optional[int] = Field(None, ge=1, le=720)
+    max_uses: int = Field(1, ge=1, le=10)
+
+
+class InviteResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    token: Optional[str] = None
+    expires_at: datetime
+    used_at: Optional[datetime] = None
+    max_uses: int
+    uses_count: int
+    revoked: bool
+    created_at: datetime
+
+
 # Credenciais
 class CredentialCreate(BaseModel):
     gov_username: str = Field(..., description="Usuário de acesso ao Governo Digital")
@@ -25,7 +67,10 @@ class CredentialResponse(BaseModel):
 
 # Criação de Jobs
 class JobCreate(BaseModel):
-    gov_username: str = Field(..., description="Usuário do Governo Digital associado a esta execução")
+    """
+    A conta do Governo Digital é derivada da credencial do usuário autenticado;
+    o cliente não informa `gov_username`.
+    """
     task_type: TaskType = Field(TaskType.INCORPORAR, description="Tipo de tarefa (incorporar ou receber)")
 
     # Parâmetros para tarefa de incorporação
@@ -49,7 +94,6 @@ class BatchItem(BaseModel):
 
 class JobBatchCreate(BaseModel):
     """Criação de um job a partir de múltiplos itens com descrições diferentes."""
-    gov_username: str = Field(..., description="Usuário do Governo Digital associado a esta execução")
     task_type: TaskType = Field(TaskType.INCORPORAR, description="Tipo de tarefa")
     items: List[BatchItem] = Field(..., description="Lista de itens com RP e descrição individual")
 

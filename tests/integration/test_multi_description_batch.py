@@ -17,9 +17,9 @@ class RecordingMockClient(MockAutomationClient):
         super().filter_incorporar(origem, ntermo, descricao)
 
 
-def test_batch_job_groups_filters_by_description(client):
+def test_batch_job_groups_filters_by_description(auth_client):
     # Credencial
-    client.post("/api/credentials", json={
+    auth_client.post("/api/credentials", json={
         "gov_username": "lote.test",
         "password": "senha"
     })
@@ -28,7 +28,6 @@ def test_batch_job_groups_filters_by_description(client):
     job_queue.set_client_class(RecordingMockClient)
 
     payload = {
-        "gov_username": "lote.test",
         "task_type": "incorporar",
         "origem": "FISP - FUNDO DE INVESTIMENTO EM SEGURANÇA PÚBLICA",
         "ntermo": "001/2026",
@@ -42,13 +41,13 @@ def test_batch_job_groups_filters_by_description(client):
         "dry_run": False
     }
 
-    res = client.post("/api/jobs/batch", json=payload)
+    res = auth_client.post("/api/jobs/batch", json=payload)
     assert res.status_code == 201
     job_id = res.json()["id"]
     assert res.json()["total_items"] == 4
 
     for _ in range(50):
-        current_job = client.get(f"/api/jobs/{job_id}").json()
+        current_job = auth_client.get(f"/api/jobs/{job_id}").json()
         if current_job["status"] in (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS.value):
             break
         time.sleep(0.1)
@@ -67,7 +66,7 @@ def test_batch_job_groups_filters_by_description(client):
     ]
 
     # Cada item deve manter sua descrição individual
-    items = client.get(f"/api/jobs/{job_id}/items").json()
+    items = auth_client.get(f"/api/jobs/{job_id}/items").json()
     descriptions_by_rp = {item["item_identifier"]: item["description_expected"] for item in items}
     assert descriptions_by_rp["1001"] == "CADEIRA GIRATORIA"
     assert descriptions_by_rp["2001"] == "MICROCOMPUTADOR CORE I5"
@@ -76,7 +75,7 @@ def test_batch_job_groups_filters_by_description(client):
     job_queue.set_client_class(MockAutomationClient)
 
 
-def test_spreadsheet_preview_endpoint(client):
+def test_spreadsheet_preview_endpoint(auth_client):
     content = (
         b"RP;Descricao\n"
         b"10;AR CONDICIONADO\n"
@@ -84,7 +83,7 @@ def test_spreadsheet_preview_endpoint(client):
         b"12;NOTEBOOK\n"
     )
 
-    res = client.post(
+    res = auth_client.post(
         "/api/jobs/parse-spreadsheet",
         files={"file": ("entrada.csv", content, "text/csv")}
     )

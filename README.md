@@ -44,7 +44,7 @@ robo-patrimonio/
 │   │   ├── rp_parser.py       # Parser de RPs (intervalos, vírgulas, quebras de linha)
 │   │   └── spreadsheet_parser.py # Parser de .xlsx/.csv com descrição por item
 │   ├── db/                    # Persistência e modelos SQLAlchemy
-│   │   ├── models.py          # Tabelas: AppUser, UserCredential, AutomationJob, JobItem, JobEvidence, Orgao, UnidadeLocalizacao
+│   │   ├── models.py          # Tabelas: AppUser, AuthSession, InviteToken, UserCredential, AutomationJob, JobItem, JobEvidence, Orgao, UnidadeLocalizacao
 │   │   └── session.py         # Configuração de sessões de banco
 │   ├── automation/            # Camada Playwright isolada
 │   │   ├── locators.py        # Centralização dos seletores CSS/XPath
@@ -57,8 +57,9 @@ robo-patrimonio/
 │   │   └── queue.py           # Fila em background e pool de workers
 │   └── api/                   # Camada Web FastAPI
 │       ├── main.py            # FastAPI app, CORS, ciclo de vida e Dashboard SPA embutido
+│       ├── auth.py            # Hash de senha, sessões HttpOnly, convites e dependencies
 │       ├── schemas.py         # Schemas Pydantic DTOs
-│       └── routes/            # Endpoints: /api/jobs, /api/credentials, /api/catalog, /api/events
+│       └── routes/            # Endpoints: /api/jobs, /api/credentials, /api/catalog, /api/events, /api/auth, /api/admin
 ├── tests/
 │   ├── conftest.py            # Fixtures de banco em memória e TestClient FastAPI
 │   ├── fixtures/              # Snapshots HTML simulados do SispatWeb
@@ -68,6 +69,44 @@ robo-patrimonio/
 ├── pytest.ini                 # Configuração da suíte pytest
 └── requirements.txt           # Dependências do projeto
 ```
+
+---
+
+## 🔐 Autenticação Web e Convites
+
+- O usuário web é **independente** da conta do Governo Digital.
+- O administrador inicial é criado na subida da aplicação a partir das variáveis de ambiente `ADMIN_USERNAME` e `ADMIN_PASSWORD`.
+- Usuários comuns são criados somente pelo administrador, que gera um **Token no painel web**.
+- Com o token, o usuário realiza o auto-cadastro na tela de acesso.
+- A sessão web é mantida em cookie `HttpOnly`; a credencial do Governo Digital é cadastrada **depois** do login e fica vinculada apenas àquele usuário.
+- Jobs, histórico, itens, evidências e eventos SSE são filtrados pelo usuário autenticado.
+
+### Variáveis de ambiente
+
+| Variável | Descrição | Padrão |
+|---|---|---|
+| `ADMIN_USERNAME` | Usuário web do administrador inicial | `admin` |
+| `ADMIN_PASSWORD` | Senha web do administrador inicial (obrigatório para criar o admin) | vazio |
+| `MASTER_ENCRYPTION_KEY` | Chave mestra para criptografar credenciais em repouso | chave de desenvolvimento |
+| `SESSION_COOKIE_NAME` | Nome do cookie de sessão | `sispat_session` |
+| `SESSION_TTL_HOURS` | Validade da sessão em horas | `8` |
+| `SESSION_COOKIE_SECURE` | Envia o cookie apenas via HTTPS | `false` |
+| `INVITE_TTL_HOURS` | Validade padrão do convite em horas | `72` |
+| `CORS_ORIGINS` | Origens permitidas (separadas por vírgula) | `http://localhost:8000,http://127.0.0.1:8000` |
+
+> Em produção, defina `ADMIN_PASSWORD`, `MASTER_ENCRYPTION_KEY` e `SESSION_COOKIE_SECURE=true` atrás de HTTPS.
+
+### Endpoints de autenticação e administração
+
+| Método | Rota | Finalidade |
+|---|---|---|
+| `POST` | `/api/auth/register` | Auto-cadastro com token de convite |
+| `POST` | `/api/auth/login` | Login web e cookie de sessão |
+| `POST` | `/api/auth/logout` | Encerra a sessão |
+| `GET` | `/api/auth/me` | Usuário autenticado |
+| `POST` | `/api/admin/invites` | Admin gera token de convite |
+| `GET` | `/api/admin/invites` | Admin lista convites |
+| `POST` | `/api/admin/invites/{id}/revoke` | Admin revoga convite |
 
 ---
 
@@ -85,12 +124,17 @@ playwright install chromium
 ### 2. Iniciar o servidor da Aplicação Web
 
 ```bash
+export ADMIN_USERNAME=admin
+export ADMIN_PASSWORD="troque-esta-senha"
 uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Acesse no navegador:
-- **Painel Web (Dashboard Interativo):** [http://localhost:8000](http://localhost:8000)
+- **Painel Web (Login + Dashboard Interativo):** [http://localhost:8000](http://localhost:8000)
 - **Documentação Interativa Swagger:** [http://localhost:8000/docs](http://localhost:8000/docs)
+- **Verificação de Saúde:** [http://localhost:8000/health](http://localhost:8000/health)
+
+Fluxo inicial: entre como administrador, gere um convite no painel, reparta o token e deixe cada usuário criar sua conta e cadastrar sua própria credencial do Governo Digital.
 
 ---
 
@@ -102,7 +146,7 @@ Os testes rodam sem necessidade de acesso à internet nem ao SispatWeb de produ�
 pytest -v
 ```
 
-**Resultado atual:** 33 testes passando, cobrindo inclusive o parser de planilhas e o agrupamento por descrição com `MockAutomationClient`.
+**Resultado atual:** suíte cobrindo parser de planilhas, agrupamento por descrição, autenticação, convites, isolamento entre usuários e filtro de eventos SSE com `MockAutomationClient`.
 
 ---
 

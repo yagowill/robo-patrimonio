@@ -55,6 +55,7 @@ class JobRunner:
                 event_bus.publish_sync({
                     "event": "job_waiting_lock",
                     "job_id": job.id,
+                    "user_id": job.user_id,
                     "gov_username": gov_username,
                     "message": job.current_step
                 })
@@ -71,17 +72,20 @@ class JobRunner:
             event_bus.publish_sync({
                 "event": "job_started",
                 "job_id": job.id,
+                "user_id": job.user_id,
                 "status": job.status.value,
                 "current_step": job.current_step
             })
 
             # 4. Recupera credenciais criptografadas do usuário
+            # A credencial deve pertencer ao dono do job, nunca a outro usuário web
             credential = db.query(UserCredential).filter(
-                UserCredential.gov_username == gov_username
+                UserCredential.user_id == job.user_id,
+                UserCredential.gov_username == gov_username,
             ).first()
 
             if not credential:
-                raise LoginFailedError(f"Credenciais para a conta {gov_username} não cadastradas.")
+                raise LoginFailedError(f"Credenciais para a conta {gov_username} não cadastradas para este usuário.")
 
             password = decrypt_secret(credential.encrypted_password)
 
@@ -105,6 +109,17 @@ class JobRunner:
                         job.failed_items += 1
                         job.processed_items += 1
                 db.commit()
+                event_bus.publish_sync({
+                    "event": "job_finished",
+                    "job_id": job.id,
+                    "user_id": job.user_id,
+                    "status": job.status.value,
+                    "current_step": job.current_step,
+                    "error_summary": friendly_msg,
+                    "success_items": job.success_items,
+                    "failed_items": job.failed_items,
+                    "total_items": job.total_items
+                })
                 # Tenta capturar evidência
                 self._record_evidence(db, client, job.id, None, "login_failed")
                 return
@@ -137,6 +152,7 @@ class JobRunner:
             event_bus.publish_sync({
                 "event": "job_finished",
                 "job_id": job.id,
+                "user_id": job.user_id,
                 "status": job.status.value,
                 "current_step": job.current_step,
                 "success_items": job.success_items,
@@ -152,6 +168,17 @@ class JobRunner:
                 job.current_step = f"Falha na execução: {friendly_err}"
                 job.finished_at = datetime.utcnow()
                 db.commit()
+                event_bus.publish_sync({
+                    "event": "job_finished",
+                    "job_id": job.id,
+                    "user_id": job.user_id,
+                    "status": job.status.value,
+                    "current_step": job.current_step,
+                    "error_summary": friendly_err,
+                    "success_items": job.success_items,
+                    "failed_items": job.failed_items,
+                    "total_items": job.total_items
+                })
                 if client:
                     self._record_evidence(db, client, job.id, None, "job_exception")
         finally:
@@ -220,6 +247,7 @@ class JobRunner:
                 event_bus.publish_sync({
                     "event": "item_processing",
                     "job_id": job.id,
+                    "user_id": job.user_id,
                     "item_id": item.id,
                     "rp": rp,
                     "current_step": job.current_step,
@@ -261,6 +289,7 @@ class JobRunner:
                 event_bus.publish_sync({
                     "event": "item_updated",
                     "job_id": job.id,
+                    "user_id": job.user_id,
                     "item_id": item.id,
                     "rp": rp,
                     "status": item.status.value,
@@ -306,6 +335,7 @@ class JobRunner:
                 event_bus.publish_sync({
                     "event": "item_updated",
                     "job_id": job.id,
+                    "user_id": job.user_id,
                     "item_identifier": item_name,
                     "status": new_item.status.value,
                     "processed_items": job.processed_items,

@@ -3,7 +3,7 @@ Testes de integração para a API Web e a fila de processamento usando MockAutom
 """
 
 import time
-from src.core.enums import JobStatus, ItemStatus
+from src.core.enums import JobStatus
 
 
 def test_health_check(client):
@@ -14,9 +14,9 @@ def test_health_check(client):
     assert data["queue_started"] is True
 
 
-def test_full_api_workflow_with_mock(client):
-    # 1. Cadastra credenciais do Governo Digital
-    cred_res = client.post("/api/credentials", json={
+def test_full_api_workflow_with_mock(auth_client):
+    # 1. Cadastra a credencial do próprio usuário web
+    cred_res = auth_client.post("/api/credentials", json={
         "gov_username": "usuario.teste",
         "password": "senha_segura_123"
     })
@@ -24,17 +24,16 @@ def test_full_api_workflow_with_mock(client):
     assert cred_res.json()["gov_username"] == "usuario.teste"
 
     # 2. Consulta catálogos
-    orgaos_res = client.get("/api/catalog/orgaos")
+    orgaos_res = auth_client.get("/api/catalog/orgaos")
     assert orgaos_res.status_code == 200
     assert len(orgaos_res.json()) > 0
 
-    unidades_res = client.get("/api/catalog/unidades")
+    unidades_res = auth_client.get("/api/catalog/unidades")
     assert unidades_res.status_code == 200
     assert len(unidades_res.json()) > 0
 
     # 3. Dispara job de incorporação com 4 RPs (100 a 102 terão sucesso, 999 simulará falha)
     job_payload = {
-        "gov_username": "usuario.teste",
         "task_type": "incorporar",
         "origem": "SECRETARIA DE ESTADO DE EDUCACAO",
         "ntermo": "001/2026",
@@ -44,7 +43,7 @@ def test_full_api_workflow_with_mock(client):
         "dry_run": False
     }
 
-    create_res = client.post("/api/jobs", json=job_payload)
+    create_res = auth_client.post("/api/jobs", json=job_payload)
     assert create_res.status_code == 201
     job_data = create_res.json()
     job_id = job_data["id"]
@@ -53,7 +52,7 @@ def test_full_api_workflow_with_mock(client):
 
     # Aguarda o worker em segundo plano concluir a execução
     for _ in range(50):
-        get_res = client.get(f"/api/jobs/{job_id}")
+        get_res = auth_client.get(f"/api/jobs/{job_id}")
         assert get_res.status_code == 200
         current_job = get_res.json()
         if current_job["status"] in (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS.value, JobStatus.FAILED.value):
@@ -67,7 +66,7 @@ def test_full_api_workflow_with_mock(client):
     assert current_job["failed_items"] == 1
 
     # 5. Valida os itens via /items com filtro de falhas
-    items_failed_res = client.get(f"/api/jobs/{job_id}/items?status=failed")
+    items_failed_res = auth_client.get(f"/api/jobs/{job_id}/items?status=failed")
     assert items_failed_res.status_code == 200
     failed_items = items_failed_res.json()
     assert len(failed_items) == 1
@@ -75,7 +74,7 @@ def test_full_api_workflow_with_mock(client):
     assert "não encontrado no filtro" in failed_items[0]["error_message"]
 
     # 6. Testa reprocessamento dos itens com falha
-    reprocess_res = client.post(f"/api/jobs/{job_id}/reprocess", json={"dry_run": True})
+    reprocess_res = auth_client.post(f"/api/jobs/{job_id}/reprocess", json={"dry_run": True})
     assert reprocess_res.status_code == 201
     new_job = reprocess_res.json()
     assert new_job["id"] != job_id
@@ -83,9 +82,8 @@ def test_full_api_workflow_with_mock(client):
     assert new_job["dry_run"] is True
 
 
-def test_reject_job_without_credentials(client):
-    res = client.post("/api/jobs", json={
-        "gov_username": "usuario_sem_cadastro",
+def test_reject_job_without_credentials(auth_client):
+    res = auth_client.post("/api/jobs", json={
         "task_type": "incorporar",
         "origem": "SECRETARIA",
         "ntermo": "123",
@@ -94,19 +92,19 @@ def test_reject_job_without_credentials(client):
         "rps_input": "100"
     })
     assert res.status_code == 400
-    assert "não cadastrada" in res.json()["detail"]
+    assert "Cadastre sua credencial" in res.json()["detail"]
 
 
-def test_receive_workflow_with_mock(client):
-    # Cadastra credencial
-    client.post("/api/credentials", json={
+def test_receive_workflow_with_mock(auth_client):
+    # Cadastra credencial do usuário autenticado
+    cred_res = auth_client.post("/api/credentials", json={
         "gov_username": "recebedor.teste",
         "password": "senha"
     })
+    assert cred_res.status_code == 201
 
     # Dispara job de recebimento
-    res = client.post("/api/jobs", json={
-        "gov_username": "recebedor.teste",
+    res = auth_client.post("/api/jobs", json={
         "task_type": "receber"
     })
     assert res.status_code == 201
@@ -114,7 +112,7 @@ def test_receive_workflow_with_mock(client):
 
     # Aguarda conclusão
     for _ in range(50):
-        get_res = client.get(f"/api/jobs/{job_id}")
+        get_res = auth_client.get(f"/api/jobs/{job_id}")
         current_job = get_res.json()
         if current_job["status"] in (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS.value):
             break

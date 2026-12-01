@@ -146,17 +146,6 @@ def serve_web_ui():
         </button>
       </div>
 
-      <div id="admin-invite-area" class="hidden border-t border-slate-200 pt-4 space-y-3">
-        <h3 class="text-sm font-semibold text-slate-700 flex items-center space-x-2">
-          <i class="fa-solid fa-user-shield text-indigo-600"></i>
-          <span>Administração - Convites</span>
-        </h3>
-        <button id="btn-create-invite" class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-2 rounded-lg">
-          Gerar novo convite
-        </button>
-        <div id="invite-result" class="hidden text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-lg break-all"></div>
-      </div>
-
       <div id="auth-error" class="hidden text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-lg"></div>
     </div>
   </div>
@@ -164,6 +153,19 @@ def serve_web_ui():
   <main id="dashboard" class="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 hidden">
     <!-- Coluna Esquerda: Formulários de Ação e Credenciais (4 cols) -->
     <div class="lg:col-span-5 space-y-6">
+
+      <!-- Card: Administração (visível somente para o administrador) -->
+      <div id="admin-invite-area" class="hidden bg-white rounded-xl shadow-sm border border-indigo-200 p-5 space-y-3">
+        <h2 class="text-base font-semibold text-slate-800 flex items-center space-x-2">
+          <i class="fa-solid fa-user-shield text-indigo-600"></i>
+          <span>Administração - Convites</span>
+        </h2>
+        <p class="text-xs text-slate-500">Gere um token e compartilhe com a pessoa que deve criar o usuário web.</p>
+        <button id="btn-create-invite" class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-2 rounded-lg">
+          <i class="fa-solid fa-plus mr-1"></i>Gerar novo convite
+        </button>
+        <div id="invite-result" class="hidden text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-lg break-all"></div>
+      </div>
 
       <!-- Aviso quando não houver credencial cadastrada -->
       <div id="credential-warning" class="hidden bg-amber-50 border border-amber-200 text-amber-800 text-xs px-4 py-3 rounded-lg">
@@ -546,6 +548,7 @@ def serve_web_ui():
       document.getElementById('user-indicator').classList.add('hidden');
       const logoutBtn = document.getElementById('btn-logout');
       if (logoutBtn) logoutBtn.classList.add('hidden');
+      document.getElementById('admin-invite-area').classList.add('hidden');
       if (window.activeEventSource) {
         window.activeEventSource.close();
         window.activeEventSource = null;

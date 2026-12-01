@@ -104,3 +104,7 @@ def test_ui_has_default_catalog_values(client):
     assert "buildOptions(orgaos, 'FISP')" in html
     assert "buildOptions(unidades, 'UNIDADE DE PATRIMONIO')" in html
     assert "Importar Planilha" in html
+    # A área administrativa deve estar dentro do dashboard (e não dentro do painel de login)
+    dashboard_pos = html.index('<main id="dashboard"')
+    admin_area_pos = html.index('id="admin-invite-area"')
+    assert admin_area_pos > dashboard_pos

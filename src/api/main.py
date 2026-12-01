@@ -164,7 +164,17 @@ def serve_web_ui():
         <button id="btn-create-invite" class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-2 rounded-lg">
           <i class="fa-solid fa-plus mr-1"></i>Gerar novo convite
         </button>
-        <div id="invite-result" class="hidden text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-lg break-all"></div>
+        <div id="invite-result" class="hidden text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-lg">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 break-all">
+              <b>Token do convite (copie agora):</b><br>
+              <span id="invite-token" class="font-mono"></span>
+            </div>
+            <button id="btn-copy-invite" type="button" class="shrink-0 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold py-1.5 px-2.5 rounded shadow-sm transition">
+              <i class="fa-regular fa-copy mr-1"></i>Copiar
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Aviso quando não houver credencial cadastrada -->
@@ -469,6 +479,7 @@ def serve_web_ui():
     let cachedSpreadsheetItems = [];
     let currentItemFilter = 'all';
     let currentUser = null;
+    let lastInviteToken = '';
 
     // Status Map para Badges Amigáveis
     const statusLabels = {
@@ -712,11 +723,36 @@ def serve_web_ui():
             return;
           }
           const invite = await res.json();
-          box.innerHTML = `<b>Token do convite (copie agora):</b><br><span class="font-mono">${invite.token}</span>`;
+          lastInviteToken = invite.token || '';
+          document.getElementById('invite-token').innerText = lastInviteToken;
           box.classList.remove('hidden');
         } catch (err) {
           if (err.message !== 'Unauthorized') alert('Erro ao gerar convite.');
         }
+      });
+
+      document.getElementById('btn-copy-invite').addEventListener('click', async () => {
+        if (!lastInviteToken) return;
+        const btn = document.getElementById('btn-copy-invite');
+        const original = btn.innerHTML;
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(lastInviteToken);
+          } else {
+            const textarea = document.createElement('textarea');
+            textarea.value = lastInviteToken;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+          }
+          btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i>Copiado';
+        } catch (err) {
+          btn.innerHTML = '<i class="fa-solid fa-xmark mr-1"></i>Falhou';
+        }
+        setTimeout(() => { btn.innerHTML = original; }, 1500);
       });
     }
 

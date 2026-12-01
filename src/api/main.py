@@ -520,6 +520,47 @@ def serve_web_ui():
       topbar.appendChild(btn);
     }
 
+    // Converte erros da API (inclusive erros de validação 422) em mensagem legível
+    function formatApiError(payload, fallback = 'Erro ao processar a solicitação.') {
+      const detail = payload && payload.detail;
+      if (typeof detail === 'string' && detail) return detail;
+
+      if (Array.isArray(detail)) {
+        const fieldNames = {
+          token: 'Token do convite',
+          username: 'Usuário web',
+          password: 'Senha web',
+          name: 'Nome',
+          gov_username: 'Usuário do Governo Digital',
+          origem: 'Órgão de origem',
+          ntermo: 'Nº do termo',
+          descricao: 'Descrição',
+          destino: 'Unidade de destino',
+          rps_input: 'Lista de RPs',
+          items: 'Itens',
+          file: 'Arquivo'
+        };
+        const translations = {
+          'Field required': 'campo obrigatório',
+          'String should have at least 3 characters': 'deve ter pelo menos 3 caracteres',
+          'String should have at least 6 characters': 'deve ter pelo menos 6 caracteres',
+          'Input should be a valid integer': 'deve ser um número inteiro'
+        };
+        return detail.map(item => {
+          if (typeof item === 'string') return item;
+          const field = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : null;
+          const label = fieldNames[field] || field || 'Campo';
+          const msg = translations[item.msg] || item.msg || item.message || 'valor inválido';
+          return `${label}: ${msg}`;
+        }).join(' | ');
+      }
+
+      if (detail && typeof detail === 'object') {
+        return detail.msg || detail.message || JSON.stringify(detail);
+      }
+      return fallback;
+    }
+
     async function apiFetch(url, options = {}) {
       const res = await fetch(url, { credentials: 'same-origin', ...options });
       if (res.status === 401) {
@@ -613,7 +654,7 @@ def serve_web_ui():
           });
           if (!res.ok) {
             const err = await res.json();
-            errorBox.textContent = err.detail || 'Falha no login.';
+            errorBox.textContent = formatApiError(err, 'Falha no login.');
             errorBox.classList.remove('hidden');
             return;
           }
@@ -641,7 +682,7 @@ def serve_web_ui():
           });
           if (!res.ok) {
             const err = await res.json();
-            errorBox.textContent = err.detail || 'Falha no cadastro.';
+            errorBox.textContent = formatApiError(err, 'Falha no cadastro.');
             errorBox.classList.remove('hidden');
             return;
           }
@@ -663,7 +704,7 @@ def serve_web_ui():
           const res = await apiFetch('/api/admin/invites', { method: 'POST' });
           if (!res.ok) {
             const err = await res.json();
-            alert(err.detail || 'Falha ao gerar convite.');
+            alert(formatApiError(err, 'Falha ao gerar convite.'));
             return;
           }
           const invite = await res.json();
@@ -879,7 +920,7 @@ def serve_web_ui():
           loadJobs();
         } else {
           const err = await res.json();
-          alert(err.detail || 'Falha ao solicitar reprocessamento.');
+          alert(formatApiError(err, 'Falha ao solicitar reprocessamento.'));
         }
       } catch (err) {
         alert('Erro ao conectar com a API.');
@@ -932,7 +973,7 @@ def serve_web_ui():
             loadCredentials();
           } else {
             const err = await res.json();
-            alert(err.detail || 'Erro ao salvar credencial.');
+            alert(formatApiError(err, 'Erro ao salvar credencial.'));
           }
         } catch (err) {
           if (err.message !== 'Unauthorized') alert('Erro na requisição.');
@@ -958,7 +999,7 @@ def serve_web_ui():
           const res = await apiFetch('/api/jobs/parse-spreadsheet', { method: 'POST', body: formData });
           if (!res.ok) {
             const err = await res.json();
-            alert(err.detail || 'Falha ao ler planilha.');
+            alert(formatApiError(err, 'Falha ao ler planilha.'));
             return;
           }
 
@@ -1007,7 +1048,7 @@ def serve_web_ui():
             loadJobs();
           } else {
             const err = await res.json();
-            alert(err.detail || 'Erro ao criar job em lote.');
+            alert(formatApiError(err, 'Erro ao criar job em lote.'));
           }
         } catch (err) {
           alert('Erro de conexão.');
@@ -1039,7 +1080,7 @@ def serve_web_ui():
             loadJobs();
           } else {
             const err = await res.json();
-            alert(err.detail || 'Erro ao criar job.');
+            alert(formatApiError(err, 'Erro ao criar job.'));
           }
         } catch (err) {
           alert('Erro de conexão.');
@@ -1066,7 +1107,7 @@ def serve_web_ui():
             loadJobs();
           } else {
             const err = await res.json();
-            alert(err.detail || 'Erro ao criar job de recebimento.');
+            alert(formatApiError(err, 'Erro ao criar job de recebimento.'));
           }
         } catch (err) {
           alert('Erro de conexão.');

@@ -701,7 +701,11 @@ def serve_web_ui():
       document.getElementById('btn-create-invite').addEventListener('click', async () => {
         const box = document.getElementById('invite-result');
         try {
-          const res = await apiFetch('/api/admin/invites', { method: 'POST' });
+          const res = await apiFetch('/api/admin/invites', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ expires_in_hours: 72, max_uses: 1 })
+          });
           if (!res.ok) {
             const err = await res.json();
             alert(formatApiError(err, 'Falha ao gerar convite.'));
